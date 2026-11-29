@@ -176,9 +176,14 @@ def startcodeargs():
     parser.add_argument("-spa", action='store_true', help="skip crawling website pages as all pages are the same in SPAs.")
     parser.add_argument("-hcl", "--html-crawl-limit", type=int, default=500, help="Max HTML pages to crawl. Default 500, set higher for bigger websites")
     parser.add_argument("-cro", "--categorised-raw-output", action='store_true', help='categorise raw output into endpoints, subdomains and external links.')
+    parser.add_argument("-json", "--json", action='store_true', help='output as JSON format.')
+    parser.add_argument("-cjson", "--compact-json", action='store_true', help='compact json')
     args = parser.parse_args()
 
     args.raw_output = not args.sort_output
+    if args.compact_json: args.json = True
+    if args.json and args.raw_output: args.categorised_raw_output = True
+    if args.json: args.only_original, args.tidy_all = True, True
     if args.categorised_raw_output: args.raw_output = True
     args.disable_sensitive_endpoint = not args.test_sensitive_endpoint
     if args.output_file: 

@@ -368,10 +368,10 @@ def main():
                 assets_suffix, dead_suffix, invalidated_suffix,
                 all_scanned_sources,
                 unsorted_paths, invalidated_count,
-                invalidated_endpoints
+                invalidated_endpoints, time_taken
             )
             if not args.pipeable:
-                print(f"Time taken to scan endpoints: {time_taken:.2f} seconds")
+                print(f"Time taken to scan endpoints: {time_taken:.2f} seconds", file=sys.stderr)
 
             if args.ratelimit is not None:
                 num = args.ratelimit

@@ -53,6 +53,8 @@ async def test_path_worker(
             return
         relative_key = (urlparse(path).path + (f"?{urlparse(path).query}" if urlparse(path).query else "")) if "://" in path else path
         display_path = discovered_in_js.get(relative_key, discovered_in_js.get(path, path))
+        if display_path.startswith('/'):
+            display_path = urljoin(target, display_path)
         #take away original if disable-og flag is active
         pure_path = display_path.split(" [Original:")[0]
         if pure_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./", "/ "]:
@@ -70,6 +72,8 @@ async def test_path_worker(
             display_path = display_path.split(" [Original: ")[1].rstrip(']')
         elif args.disable_og and " [Original:" in display_path:
             display_path = display_path.split(" [Original:")[0]
+        if display_path.startswith('/'):
+            display_path = urljoin(target, display_path)
 
         try:
             parsed_path = urlparse(path)
@@ -93,7 +97,6 @@ async def test_path_worker(
                 if parsed_path.query:
                     internal_route += f"?{parsed_path.query}"
                 request_route = internal_route if internal_route.startswith('/') else '/' + internal_route
-                display_path = request_route
                 if display_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./"]:
                     return
             elif parsed_path.netloc and parsed_path.netloc != target_domain:
@@ -308,7 +311,7 @@ def sort_endpoints(
                 display_path = display_path.split(" [Original:")[0]
                 
             if display_path.startswith('/'):
-                display_path = f"{target}{display_path}"
+                display_path = urljoin(target, display_path)
             unsorted_paths.append(display_path)
 
     return start_test_time, checktimestatusalready, invalidated_count
@@ -365,7 +368,7 @@ def filter_endpoints(
         if args.still_show_invalid: all_endpoints.extend(invalidated_endpoints)
     if args.categorised_raw_output:
         return {"endpoints":sorted(list(set(all_endpoints))), 
-                "sub":sorted(list(set(results_subd))), 
+                "subd":sorted(list(set(results_subd))), 
                 "ext":sorted(list(set(results_ext)))
                 }
     else:
