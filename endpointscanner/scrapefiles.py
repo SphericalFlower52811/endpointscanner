@@ -136,9 +136,8 @@ def initial_html_scrape(
                         continue
                         
                     found_paths.add(m_clean)
-                    resolved_key = urlparse(m_clean).path if "://" in m_clean else m_clean
-                    if resolved_key not in discovered_in_js:
-                        discovered_in_js[resolved_key] = m_display
+                    if m_clean not in discovered_in_js:
+                        discovered_in_js[m_clean] = m_display
                         prog_display = m_display
                         if args.only_original and " [Original: " in m_display:
                             prog_display = m_display.split(" [Original: ")[1].rstrip(']')
@@ -412,9 +411,9 @@ def recursive_crawler(
                     else:
                         resolved_found = m_clean
                     found_paths.add(resolved_found)
-                    resolved_key = urlparse(resolved_found).path if "://" in resolved_found else resolved_found
-                    if resolved_key not in discovered_in_js:
-                        discovered_in_js[resolved_key] = m_display
+                    
+                    if m_clean not in discovered_in_js: 
+                        discovered_in_js[m_clean] = m_display
                         prog = m_display
                         if args.only_original and " [Original: " in m_display:
                             prog = m_display.split(" [Original: ")[1].rstrip(']')
