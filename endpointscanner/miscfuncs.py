@@ -195,6 +195,8 @@ def startcodeargs():
     args.only_res = not args.extra_details
     if args.pipeable:
         args.raw_output, args.only_res, args.tidy_all = True, True, True
+    if args.pipeable and not args.json:
+        args.categorised_raw_output = False
     if args.raw_output:
         args.disable_sensitive_endpoint = True
 

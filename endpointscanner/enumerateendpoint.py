@@ -9,6 +9,7 @@ import sys #used for sys.exit
 from urllib.parse import urljoin, urlparse
 import time
 import secrets
+import re
 #imports from other files
 from .browser import gethtmlafterload
 from .ratelimittester import async_rate_test
@@ -159,6 +160,7 @@ def main():
         results_services, results_ext, results_subd = [], [], []
         results_frameworks, results_assets, results_protected = [], [], []
         invalidated_endpoints = []
+        invalidated_count = 0 
         emscripten_vfs_detected = False
         #actually test these in 7.6, below the fake page thing.
         found_paths = set()
@@ -233,10 +235,10 @@ def main():
         if not args.pipeable: print("\nScraping files...")
         try:
             patterns = [
-                    r'["\'`]((?:\$\{[^}]*\}|\{[^{}]*\})?(?:/|\.\.?/)[a-zA-Z0-9_\-./{}:$~%?#=&+@()]*?)["\'`]',
-                    r'["\'`](https?://[a-zA-Z0-9_\-./{}:$~%?#=;&+@]+)["\'`]',
-                    r'url\([\'"`]?(/[a-zA-Z0-9_\-./{}:$~%<>\?#=]+)[\'"`]?\)'
-                ]
+                r'(["\'`])((?:\$\{[^}]*\}|\{[^{}]*\})?(?:/|\.\.?/)[a-zA-Z0-9_\-./{}:$~%?#=&+@()]*?)\1',
+                r'(["\'`])(https?://[a-zA-Z0-9_\-./{}:$~%?#=;&+@]+)\1',
+                r'url\((["\'`]?)(/[a-zA-Z0-9_\-./{}:$~%<>\?#=]+)\1\)'
+            ]
             checktimestatusalready = None
             #scrape files
             js_files = tag_soup_scrape(
@@ -259,6 +261,7 @@ def main():
                                         found_paths, js_files, scanned_js, scanned_xmls, discovered_in_js, unique_progress_paths, js_stack,
                                         start_test_time, checktimestatusalready, autoinput_timeout
                                     )
+            
             #check map files
             if not args.disable_sensitive_endpoint:
                 for js_path in js_files:
@@ -272,15 +275,32 @@ def main():
             found_paths = [urljoin(target + "/", p) if not p.startswith(("http://", "https://")) else p for p in found_paths]
             # remove # because website.com/path#... is just /path but diff locations, it's the exact same page.
             found_paths = [path.split('#')[0] if '#' in path else path for path in found_paths]
+            valid_found_paths = set()
+            for p in found_paths:
+                p = p.strip()
+                parsed_path = urlparse(p).path
+                if not any(c.isalnum() for c in parsed_path):
+                    if p not in invalidated_endpoints:
+                        invalidated_endpoints.append(p)
+                        invalidated_count += 1
+                else:
+                    valid_found_paths.add(p)
+            found_paths = list(valid_found_paths)
             if emscripten_vfs_detected:
                 found_paths = list({
-                        i.strip() for i in found_paths 
-                        if (urlparse(i).path if "://" in i else i).strip() not in ["/dev", "/dev/"] 
-                        and not (urlparse(i).path if "://" in i else i).strip().startswith('/tmp/')
-                        and not i.rstrip('/') == target
-                    })
+                    i.strip()
+                    for i in found_paths
+                    if i.strip() and i.strip().rstrip('/') != target
+                    if any(c.isalnum() for c in urlparse(i.strip()).path)
+                    if not any(re.match(vp, urlparse(i.strip()).path, re.IGNORECASE) for vp in PYODIDE_VFS_PRECISION_PATTERNS)
+                })
             else:
-                found_paths = list({path.strip() for path in found_paths if path.strip() and not path.rstrip('/') == target})
+                found_paths = list({
+                    i.strip()
+                    for i in found_paths
+                    if i.strip() and i.strip().rstrip('/') != target
+                    if any(c.isalnum() for c in urlparse(i.strip()).path)
+                })
             unsorted = []
             
             assets_suffix = "" if args.show_assets else " (Hidden, use --show-media or -m to show)"
@@ -335,8 +355,7 @@ def main():
                         sys.exit(0)
             else:
                 if not args.pipeable: print(f"\nTotal paths found: {len(found_paths)}")
-
-            invalidated_count = 0        
+       
             S_HEADER = HEADER.copy()
             S_HEADER["Cache-Control"] = "no-cache"
             S_HEADER["Pragma"] = "no-cache"

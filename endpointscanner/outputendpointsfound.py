@@ -3,6 +3,7 @@ Output all the sorted endpoints, or output the raw results into the terminal and
 '''
 from .filtersort import filter_endpoints
 import json
+import sys
 def display_and_save_results(
     args, show_dead, target,
     results_200, results_services, results_ext, results_subd,
@@ -30,6 +31,8 @@ def display_and_save_results(
                 "subdomains":what_to_output["subd"],
                 "external_links":what_to_output["ext"],
             }
+            if args.show_source:
+                payload["files_scanned"] = sorted(set(all_scanned_sources))
             print()
             if args.output_file:
                 try:
@@ -65,7 +68,7 @@ def display_and_save_results(
                 else:
                     stuff_to_output += "Subdomains"
                 if args.categorised_raw_output:
-                    print(f"Total {stuff_to_output}: {len(what_to_output["endpoints"]) + len(what_to_output["sub"]) + len(what_to_output["ext"])}")
+                    print(f"Total {stuff_to_output}: {len(what_to_output["endpoints"]) + len(what_to_output["subd"]) + len(what_to_output["ext"])}")
                 else:
                     print(f"Total {stuff_to_output}: {len(what_to_output)}")
             if args.categorised_raw_output:
@@ -74,10 +77,35 @@ def display_and_save_results(
                     print("\n".join(f"  {p}" for p in what_to_output["endpoints"]))
                 if args.only_subd and what_to_output["subd"]:
                     print("\n---- SUBDOMAINS ----")
-                    print("\n".join(f"  {p}" for p in what_to_output["sub"]))
+                    print("\n".join(f"  {p}" for p in what_to_output["subd"]))
                 if args.only_external and what_to_output["ext"]:
                     print("\n---- EXTERNAL LINKS ----")
                     print("\n".join(f"  {p}" for p in what_to_output["ext"]))
+                if args.show_source:
+                    print(f"\n\n----Files Scanned----")
+                    if all_scanned_sources: print("\n".join(f" - {f}" for f in sorted(set(all_scanned_sources))))
+                if args.output_file:
+                    try:
+                        with open(args.output_file, 'w', encoding='utf-8') as crof:
+                            if args.only_endpoints and what_to_output["endpoints"]:
+                                crof.write("\n---- ENDPOINTS ----\n")
+                                crof.write("\n".join(f"  {p}" for p in what_to_output["endpoints"]) + "\n")
+                            if args.only_subd and what_to_output["subd"]:
+                                crof.write("\n---- SUBDOMAINS ----\n")
+                                crof.write("\n".join(f"  {p}" for p in what_to_output["subd"]) + "\n")
+                            if args.only_external and what_to_output["ext"]:
+                                crof.write("\n---- EXTERNAL LINKS ----\n")
+                                crof.write("\n".join(f"  {p}" for p in what_to_output["ext"]) + "\n")
+                            if args.still_show_invalid:
+                                crof.write("\n----Invalidated (-ssi passed)----\n")
+                                crof.write("\n".join(f"  {p}" for p in invalidated_endpoints) + "\n")
+                            if args.show_source:
+                                crof.write(f"\n\n----Files Scanned----\n")
+                                if all_scanned_sources: crof.write("\n".join(f" - {f}" for f in sorted(set(all_scanned_sources))))
+                        if not args.pipeable:
+                            print(f"\nRaw results successfully written to '{args.output_file}'!")
+                    except Exception as e:
+                        if not args.pipeable: print(f'\nFailed to write raw results to file: {e}')
             else:
                 print()
                 print("\n".join(f" {p}" for p in what_to_output))
@@ -92,14 +120,14 @@ def display_and_save_results(
                                 if not args.pipeable: fi.write('----Invalidated (-ssi passed)----\n\n')
                                 fi.write("\n".join(f"  {p}" for p in invalidated_endpoints) + "\n")
                                 
-                            if args.show_source and not args.pipeable:
+                            if args.show_source:
                                 fi.write(f"\n\n----Files Scanned----\n")
                                 if all_scanned_sources: fi.write("\n".join(f" - {f}" for f in sorted(set(all_scanned_sources))) + "\n")
                             if not args.pipeable:
                                 if invalidated_count > 0:
                                     fi.write(f"\nInvalidated Endpoints: {invalidated_count}{invalidated_suffix}" + "\n")
                         if not args.pipeable:
-                            print(f"\nRaw results successfully written to '{args.output_file}'")
+                            print(f"\nRaw results successfully written to '{args.output_file}'!")
                     except Exception as e:
                         if not args.pipeable: print(f'\nFailed to write raw results to file: {e}')
     else:
@@ -129,6 +157,8 @@ def display_and_save_results(
                     "invalidated": invalidated_endpoints if args.still_show_invalid else []
                 }
                 print()
+                if args.show_source:
+                    payload["files_scanned"] = sorted(set(all_scanned_sources))
                 if args.output_file:
                     try:
                         with open(args.output_file, 'w', encoding='utf-8') as jsonf:
@@ -355,7 +385,7 @@ def display_and_save_results(
                             if not args.pipeable: fi.write('----Invalidated (-ssi passed)----\n\n')
                             fi.write("\n".join(f"  {p}" for p in invalidated_endpoints) + "\n")
                             
-                        if args.show_source and not args.pipeable:
+                        if args.show_source:
                             fi.write(f"\n\n----Files Scanned----\n")
                             if all_scanned_sources: fi.write("\n".join(f" - {f}" for f in sorted(set(all_scanned_sources))) + "\n")
                         if not args.pipeable:
