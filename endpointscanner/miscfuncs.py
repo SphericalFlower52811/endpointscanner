@@ -136,9 +136,9 @@ def startcodeargs():
     parser.add_argument("-rv", "--ratelimit-var", type=str, default=None, help="Variable in payload data (e.g. {X}) to use.")
     parser.add_argument("--force", action="store_true", help="Mandatory flag to pass if doing a rate limit test with over 2500 requests using a non-GET HTTP method. Has no short form flag.")
     parser.add_argument("-t", "--testpath", nargs='?', const='/', type=str, help="Endpoint to test for rate limiting.")
-    parser.add_argument("-s", "--show-404s", action="store_true", help="Show endpoints tested that returned a 404 or an SPA shell.")
+    parser.add_argument("-s", "--show-404s", action="store_true", help="Show endpoints tested that returned a 404 or an SPA shell for sorted output.")
     parser.add_argument("-ds", "--disable-structure-files", action="store_true", help="Disable scanning of site structure files (robots, sitemaps, manifests, etc.)")
-    parser.add_argument("-m", "--show-media", action="store_true", help="Include assets/media like images and fonts and videos in scan results")
+    parser.add_argument("-m", "--show-media", action="store_true", help="Include assets/media like images and fonts and videos in scan results for sorted output.")
     parser.add_argument("-sp", "--show-prog", action="store_true", help="Print endpoints to the terminal one by one in real-time as they are found. Warning: Progress will show duplicate paths if endpoints are defined multiple times in the code. Use the flag -nd to remove duplicates from progress. Results will not contain duplicates.")
     parser.add_argument("-o", "--output-file", type=str, default=None, help="Save formatted results directly to a local text file.")
     parser.add_argument("-do", "--disable-og", action="store_true", help="Disable code from showing the original endpoint with variables. Keeps output tidier. Will NOT remove original tag from progress if the --show-prog flag is present.")
@@ -177,7 +177,7 @@ def startcodeargs():
     parser.add_argument("-hcl", "--html-crawl-limit", type=int, default=500, help="Max HTML pages to crawl. Default 500, set higher for bigger websites")
     parser.add_argument("-cro", "--categorised-raw-output", action='store_true', help='categorise raw output into endpoints, subdomains and external links.')
     parser.add_argument("-json", "--json", action='store_true', help='output as JSON format.')
-    parser.add_argument("-cjson", "--compact-json", action='store_true', help='compact json')
+    parser.add_argument("-cjson", "--compact-json", action='store_true', help='compact json output')
     args = parser.parse_args()
 
     args.raw_output = not args.sort_output
@@ -191,6 +191,12 @@ def startcodeargs():
         #for ppl who think i made -o cli
         if outputfile == "cli":
             args.output_file = None
+    if args.output_file:
+        if "." not in args.output_file.split("/")[-1]:
+            if args.compact_json or args.categorised_raw_output:
+                args.output_file += ".json"
+            else:
+                args.output_file += ".txt"
 
     args.only_res = not args.extra_details
     if args.pipeable:
@@ -207,7 +213,7 @@ def startcodeargs():
         init(autoreset=True)
         print()
         print("-" * 65)
-        print(f"{Style.BRIGHT}Endpointscanner {Fore.LIGHTMAGENTA_EX}v7.6.0 {Fore.RED}(DEVELOPMENT) {Fore.RESET}")
+        print(f"{Style.BRIGHT}Endpointscanner {Fore.LIGHTMAGENTA_EX}v7.6.0 {Fore.LIGHTGREEN_EX}(LATEST) {Fore.RESET}")
         print()
         print(f"Made by: {Fore.LIGHTMAGENTA_EX}SphericalFlower52811")
         print()

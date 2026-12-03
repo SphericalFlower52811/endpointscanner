@@ -34,6 +34,10 @@ def display_and_save_results(
             if args.show_source:
                 payload["files_scanned"] = sorted(set(all_scanned_sources))
             print()
+            if args.compact_json:
+                print(json.dumps(payload, separators=(',', ':')))
+            else:
+                print(json.dumps(payload, indent=2))
             if args.output_file:
                 try:
                     with open(args.output_file, 'w', encoding='utf-8') as jsonf:
@@ -42,15 +46,10 @@ def display_and_save_results(
                         else:
                             jsonf.write(json.dumps(payload, indent=2))
                     if not args.pipeable:
-                        print(f"Results successfully written to {args.output_file}")
+                        print(f"Results successfully written to '{args.output_file}'!")
                 except Exception as e:
                     print(f"Failed to write file: {e}")
 
-            else:
-                if args.compact_json:
-                    print(json.dumps(payload, separators=(',', ':')))
-                else:
-                    print(json.dumps(payload, indent=2))
         else:
             if not args.pipeable:
                 print()
@@ -171,7 +170,7 @@ def display_and_save_results(
                             else:
                                 jsonf.write(json.dumps(payload, indent=2))
                         if not args.pipeable:
-                            print(f"Results successfully written to {args.output_file}")
+                            print(f"Results successfully written to '{args.output_file}'!")
                     except Exception as e:
                         print(f"Failed to write file: {e}")
     
@@ -396,6 +395,6 @@ def display_and_save_results(
                             if invalidated_count > 0:
                                 fi.write(f"\nInvalidated Endpoints: {invalidated_count}{invalidated_suffix}" + "\n")
                     if not args.pipeable:
-                        print(f"\nRaw results successfully written to '{args.output_file}'")
+                        print(f"\nRaw results successfully written to '{args.output_file}'!")
                 except Exception as e:
                     if not args.pipeable: print(f'\nFailed to write raw results to file: {e}')
