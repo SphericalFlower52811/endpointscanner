@@ -1,9 +1,7 @@
 '''
-This file (will) contain an algorithm to sort out the results based off the three flags:
--oe
--os
--oea
--oc
+filtersort.py
+sort endpoints into categories like 200 OK, 404 or protected etc.
+filter endpoints based off flags like -oe, -ox, -os
 '''
 
 import time
@@ -12,6 +10,7 @@ from curl_cffi import requests
 from urllib.parse import urlparse, urljoin, unquote
 from .miscfuncs import checktime
 import asyncio
+import re
 
 async def test_path_worker(
     path, semaphore, session, args, target, home_content, shell_content, 
@@ -52,23 +51,29 @@ async def test_path_worker(
                 
         if time_state.get('stop_triggered'):
             return
-        relative_key = urlparse(path).path if "://" in path else path
+        relative_key = (urlparse(path).path + (f"?{urlparse(path).query}" if urlparse(path).query else "")) if "://" in path else path
         display_path = discovered_in_js.get(relative_key, discovered_in_js.get(path, path))
+        if display_path.startswith('/'):
+            display_path = urljoin(target, display_path)
         #take away original if disable-og flag is active
         pure_path = display_path.split(" [Original:")[0]
         if pure_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./", "/ "]:
             return
         
         decoded_path = unquote(pure_path)
-        if any(c in decoded_path for c in disallowed_url_chars):
+        if any(c in decoded_path for c in disallowed_url_chars) or (re.fullmatch(r'/[^\w]*', pure_path) and pure_path != '/'):
             invalidated_count_wrapper['count'] += 1
             if display_path not in invalidated_endpoints:
+                if display_path.startswith('/'):
+                    display_path = f"{target}{display_path}"
                 invalidated_endpoints.append(display_path)
             return
         if args.only_original and " [Original: " in display_path:
             display_path = display_path.split(" [Original: ")[1].rstrip(']')
         elif args.disable_og and " [Original:" in display_path:
             display_path = display_path.split(" [Original:")[0]
+        if display_path.startswith('/'):
+            display_path = urljoin(target, display_path)
 
         try:
             parsed_path = urlparse(path)
@@ -92,7 +97,6 @@ async def test_path_worker(
                 if parsed_path.query:
                     internal_route += f"?{parsed_path.query}"
                 request_route = internal_route if internal_route.startswith('/') else '/' + internal_route
-                display_path = request_route
                 if display_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./"]:
                     return
             elif parsed_path.netloc and parsed_path.netloc != target_domain:
@@ -287,16 +291,18 @@ def sort_endpoints(
     else:
         #UNSORTED_PATHS IS FOR RAW OUTPUT FLAG. FOR UNSORTED AFTER SCAN TIMEOUT IT IS THE 'UNSORTED' LIST.
         for path in sorted(found_paths):
-            relative_key = urlparse(path).path if "://" in path else path
+            relative_key = (urlparse(path).path + (f"?{urlparse(path).query}" if urlparse(path).query else "")) if "://" in path else path
             display_path = discovered_in_js.get(relative_key, discovered_in_js.get(path, path))
             
             pure_path = display_path.split(" [Original:")[0]
             if pure_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./", "/ "]:
                 continue
             decoded_path = unquote(pure_path)
-            if any(c in decoded_path for c in disallowed_url_chars):
+            if any(c in decoded_path for c in disallowed_url_chars) or (re.fullmatch(r'/[^\w]*', pure_path) and pure_path != '/'):
                 invalidated_count += 1
                 if display_path not in invalidated_endpoints:
+                    if display_path.startswith('/'):
+                        display_path = f"{target}{display_path}"
                     invalidated_endpoints.append(display_path)
                 continue
             if args.only_original and " [Original: " in display_path:
@@ -305,10 +311,8 @@ def sort_endpoints(
                 display_path = display_path.split(" [Original:")[0]
                 
             if display_path.startswith('/'):
-                display_path = f"{target}{display_path}"
-                
+                display_path = urljoin(target, display_path)
             unsorted_paths.append(display_path)
-
 
     return start_test_time, checktimestatusalready, invalidated_count
 
@@ -317,8 +321,10 @@ def filter_endpoints(
     results_assets, results_frameworks, results_30x, results_protected, 
     results_dead, invalidated_endpoints, unsorted_paths
 ):
-    if not (args.only_endpoints or args.only_sub or args.only_external):
+    if not (args.only_endpoints or args.only_subd or args.only_external) and not args.categorised_raw_output:
         return None
+    if not (args.only_endpoints or args.only_subd or args.only_external):
+        args.only_endpoints, args.only_subd, args.only_external = True, True, True
     all_endpoints = []
     def get_base(domain):
         parts = domain.split('.')
@@ -347,9 +353,9 @@ def filter_endpoints(
         results_200.extend(raw_endpoints)
         results_ext.extend(raw_ext)
         results_subd.extend(raw_subd)
-    if args.only_external:
+    if args.only_external and not args.categorised_raw_output:
         all_endpoints.extend(results_ext)
-    if args.only_sub:
+    if args.only_subd and not args.categorised_raw_output:
         all_endpoints.extend(results_subd)
     if args.only_endpoints:
         all_endpoints.extend(results_200)
@@ -360,7 +366,12 @@ def filter_endpoints(
         if args.show_media: all_endpoints.extend(results_assets)
         if args.show_404s: all_endpoints.extend(results_dead)
         if args.still_show_invalid: all_endpoints.extend(invalidated_endpoints)
+    if args.categorised_raw_output:
+        return {"endpoints":sorted(list(set(all_endpoints))), 
+                "subd":sorted(list(set(results_subd))), 
+                "ext":sorted(list(set(results_ext)))
+                }
+    else:
+        return sorted(list(set(all_endpoints)))
 
-    return sorted(list(set(all_endpoints)))
-        
         

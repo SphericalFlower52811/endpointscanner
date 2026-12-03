@@ -136,9 +136,9 @@ def startcodeargs():
     parser.add_argument("-rv", "--ratelimit-var", type=str, default=None, help="Variable in payload data (e.g. {X}) to use.")
     parser.add_argument("--force", action="store_true", help="Mandatory flag to pass if doing a rate limit test with over 2500 requests using a non-GET HTTP method. Has no short form flag.")
     parser.add_argument("-t", "--testpath", nargs='?', const='/', type=str, help="Endpoint to test for rate limiting.")
-    parser.add_argument("-s", "--show-404s", action="store_true", help="Show endpoints tested that returned a 404 or an SPA shell.")
+    parser.add_argument("-s", "--show-404s", action="store_true", help="Show endpoints tested that returned a 404 or an SPA shell for sorted output.")
     parser.add_argument("-ds", "--disable-structure-files", action="store_true", help="Disable scanning of site structure files (robots, sitemaps, manifests, etc.)")
-    parser.add_argument("-m", "--show-media", action="store_true", help="Include assets/media like images and fonts and videos in scan results")
+    parser.add_argument("-m", "--show-media", action="store_true", help="Include assets/media like images and fonts and videos in scan results for sorted output.")
     parser.add_argument("-sp", "--show-prog", action="store_true", help="Print endpoints to the terminal one by one in real-time as they are found. Warning: Progress will show duplicate paths if endpoints are defined multiple times in the code. Use the flag -nd to remove duplicates from progress. Results will not contain duplicates.")
     parser.add_argument("-o", "--output-file", type=str, default=None, help="Save formatted results directly to a local text file.")
     parser.add_argument("-do", "--disable-og", action="store_true", help="Disable code from showing the original endpoint with variables. Keeps output tidier. Will NOT remove original tag from progress if the --show-prog flag is present.")
@@ -157,13 +157,13 @@ def startcodeargs():
     parser.add_argument("-aep", "--all-esl-protocol", type=str, default=None, choices=['https', 'http'], help="Flag to automatically add https/http to every single external script loader that is not defined at the start. Does nothing if -esl is not passed.")
     parser.add_argument("-eH", "--extra-header", action="append", default=[], help="Add extra headers you want for the website like cookies or authorization etc. Also applies to rate limit test even if -orlt is passed.")
     parser.add_argument("-nh", "--no-headless", action="store_true", help="Playwright browser used will not be headless, serves as a debug function.")
-    parser.add_argument("-dse", "--disable-sensitive-endpoint", action="store_true", help="Flag to disable testing sensitive endpoints, allowing the tool to send less requests.")
+    parser.add_argument("-tse", "--test-sensitive-endpoint", action="store_true", help="Flag to test sensitive endpoints (e.g. .env.local).")
     parser.add_argument("-ssi", "--still-show-invalid", action='store_true', help='Show endpoints that were flagged as invalid.') 
     parser.add_argument("-orlt", "--only-ratelimit-test", action='store_true', help="Make the scanner only test for rate limiting.")
     parser.add_argument("-rat", "--ratelimit-await-time", type=int, default=50, help="Adjust rate limiting test await time for small or extremely large request quantities. Default is 50. Time is in seconds.")
     parser.add_argument("-p", "--pipeable", action='store_true', help="Make the tool pipeable by automatically passing other arguments.")
     parser.add_argument("-ps", "--path-sub", type=str, default='1', help="Change the default path normalization replacement from 1 to a custom string.")
-    parser.add_argument("-os", "--only-sub", action='store_true', help="Make the tool only output subdomains.")
+    parser.add_argument("-os", "--only-subd", action='store_true', help="Make the tool only output subdomains.")
     parser.add_argument("-ox", "--only-external", action='store_true', help="Make the tool only output external links.")
     parser.add_argument("-oe", "--only-endpoints", action='store_true', help="Make the tool only output endpoints. Does not include assets, services/apis.")
     parser.add_argument("-de", "--depth", type=int, default=None, help="How deep the recursive scanning for both js and xml files can go. Defaults to infinite.")
@@ -172,18 +172,37 @@ def startcodeargs():
     parser.add_argument("-fm", "--filter-out-more", action='store_true', help="Filter out more unhelpful results like w3.org or schema.org")
     parser.add_argument("-nhb", "--no-headless-browser", action='store_true', help="Script will not use the headless browser at all, and use a request instead to get the html body.")
     parser.add_argument("-ait", "--auto-input-time", type=float, default=90, help="Customise amount of time taken for automatic input if you don't answer in seconds. Default 90 seconds.")
+    parser.add_argument("-c", "--concurrency", type=int, default=75, help="Concurrent requests for async, default 75.")
+    parser.add_argument("-spa", action='store_true', help="skip crawling website pages as all pages are the same in SPAs.")
+    parser.add_argument("-hcl", "--html-crawl-limit", type=int, default=500, help="Max HTML pages to crawl. Default 500, set higher for bigger websites")
+    parser.add_argument("-cro", "--categorised-raw-output", action='store_true', help='categorise raw output into endpoints, subdomains and external links.')
+    parser.add_argument("-json", "--json", action='store_true', help='output as JSON format.')
+    parser.add_argument("-cjson", "--compact-json", action='store_true', help='compact json output')
     args = parser.parse_args()
 
     args.raw_output = not args.sort_output
+    if args.compact_json: args.json = True
+    if args.json and args.raw_output: args.categorised_raw_output = True
+    if args.json: args.only_original, args.tidy_all = True, True
+    if args.categorised_raw_output: args.raw_output = True
+    args.disable_sensitive_endpoint = not args.test_sensitive_endpoint
     if args.output_file: 
         outputfile = str(args.output_file)
         #for ppl who think i made -o cli
         if outputfile == "cli":
             args.output_file = None
+    if args.output_file:
+        if "." not in args.output_file.split("/")[-1]:
+            if args.compact_json or args.categorised_raw_output:
+                args.output_file += ".json"
+            else:
+                args.output_file += ".txt"
 
     args.only_res = not args.extra_details
     if args.pipeable:
         args.raw_output, args.only_res, args.tidy_all = True, True, True
+    if args.pipeable and not args.json:
+        args.categorised_raw_output = False
     if args.raw_output:
         args.disable_sensitive_endpoint = True
 
@@ -194,7 +213,7 @@ def startcodeargs():
         init(autoreset=True)
         print()
         print("-" * 65)
-        print(f"{Style.BRIGHT}Endpointscanner {Fore.LIGHTMAGENTA_EX}v7.5.3 {Fore.RESET}")
+        print(f"{Style.BRIGHT}Endpointscanner {Fore.LIGHTMAGENTA_EX}v7.6.0 {Fore.LIGHTGREEN_EX}(LATEST) {Fore.RESET}")
         print()
         print(f"Made by: {Fore.LIGHTMAGENTA_EX}SphericalFlower52811")
         print()

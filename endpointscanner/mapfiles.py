@@ -2,16 +2,23 @@
 import sys
 import re
 import json
+from difflib import SequenceMatcher
 from curl_cffi import requests
 from urllib.parse import urljoin, urlparse
 
-def scrape_structure_files(args, target, HEADER, impersonate_settings, found_paths, unique_progress_paths, nd, USELESSSTUFF):
+def is_false_positive(restext, shell, home):
+    has_shell_match = SequenceMatcher(None, restext, shell).quick_ratio() >= 0.93 if shell else False
+    has_home_match = SequenceMatcher(None, restext, home).quick_ratio() >= 0.93 if home else False
+    
+    return has_shell_match or has_home_match
+
+def scrape_structure_files(args, target, HEADER, impersonate_settings, found_paths, unique_progress_paths, nd, USELESSSTUFF, shell_content, home_content):
     e_files = []
     xml_files = []
     xml_depths = {}
     if not args.disable_structure_files:
         if not args.only_res:
-            print("\nFinding paths from website structure files.")
+            print("Finding paths from website structure files.")
         # no 304.
         E_HEADER = HEADER.copy()
         E_HEADER["Cache-Control"] = "no-cache"
@@ -25,9 +32,12 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
             if r_res.status_code == 200:
                 is_legit_robots = any(sig in r_res.text.lower() for sig in ["user-agent:", "disallow:", "allow:", "sitemap:", "llms.txt:"])
                 
-                if is_legit_robots:
+                if is_legit_robots and not is_false_positive(r_res.text, shell_content, home_content):
                     if '/robots.txt' not in e_files:
                         e_files.append('/robots.txt')
+                    if args.show_prog and (not nd or '/robots.txt' not in unique_progress_paths):
+                        print("New path/file: /robots.txt")
+                        unique_progress_paths.add('/robots.txt')
                         
                     if args.depth is not None and args.depth == 0:
                         pass
@@ -55,7 +65,7 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
                                         if '*' in clean_payload and not args.only_original:
                                             original_trace = clean_payload
                                             clean_payload = clean_payload.replace('*', '1')
-                                            m_display = f"{clean_payload} [Original: {original_trace}]"
+                                            m_display = f"{clean_payload} [Original: {original_trace}]" if not args.disable_og else clean_payload
                                         else:
                                             m_display = clean_payload
                                                 
@@ -88,7 +98,7 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
         # sitemap
         try:
             s_res = requests.get(urljoin(target, "/sitemap.xml"), headers=E_HEADER, impersonate=impersonate_settings, timeout=4)
-            if s_res.status_code == 200 and "<loc" in s_res.text.lower():
+            if s_res.status_code == 200 and "<loc" in s_res.text.lower() and not is_false_positive(s_res.text, shell_content, home_content):
                 e_files.append('/sitemap.xml')
                 
                 if '/sitemap.xml' not in found_paths:
@@ -96,14 +106,11 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
                 xml_depths['/sitemap.xml'] = 1
                 
                 if args.show_prog and (not nd or '/sitemap.xml' not in unique_progress_paths):
-                    if args.show_source:
-                        print("New path/file: /sitemap.xml")
-                    else:
-                        print("New path/file: /sitemap.xml")
+                    print("New path/file: /sitemap.xml")
                     unique_progress_paths.add('/sitemap.xml')
 
                 if args.depth is None or args.depth > 0:
-                    raw_locs = re.findall(r'<loc>\s*([^<]+)\s*</loc>', s_res.text, re.IGNORECASE | re.DOTALL)
+                    raw_locs = re.findall(r'<loc\b[^>]*>\s*(?:<!\[CDATA\[)?\s*(.*?)\s*(?:\]\]>)?\s*</loc>', s_res.text, re.IGNORECASE | re.DOTALL)
                     xhtml_locs = re.findall(r'<xhtml:link[^>]*href=["\']([^"\']+)["\']', s_res.text, re.IGNORECASE)
 
                     all_sitemap_locs = raw_locs + xhtml_locs
@@ -166,9 +173,13 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
             try:
                 m_url = urljoin(target, manifest_path)
                 m_res = requests.get(m_url, headers=E_HEADER, impersonate=impersonate_settings, timeout=4)
-                if m_res.status_code == 200 and "{" in m_res.text:
+                if m_res.status_code == 200 and "{" in m_res.text and not is_false_positive(m_res.text, shell_content, home_content):
                     e_files.append(manifest_path)
+                    
                     found_paths.add(manifest_path)
+                    if args.show_prog and (not nd or manifest_path not in unique_progress_paths):
+                        print(f"New path/file: {manifest_path}")
+                        unique_progress_paths.add(manifest_path)
                     
                     if args.depth is None or args.depth > 0:
                         try:
@@ -182,11 +193,15 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
                                     for item in node: strings.extend(extract_json_strings(item))
                                 elif isinstance(node, str):
                                     node_strip = node.strip()
-                                    
+
+                                    ASSET_EXTS = ('.js', '.mjs', '.cjs', '.css', '.wasm', '.map', '.json', '.png',
+                                    '.jpg', '.jpeg', '.svg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf')
                                     is_valid_route = False
                                     if node_strip.startswith(('http://', 'https://', '/')):
                                         is_valid_route = True
                                     elif '.' in node_strip and '/' in node_strip:
+                                        is_valid_route = True
+                                    elif node_strip.lower().endswith(ASSET_EXTS):
                                         is_valid_route = True
                                         
                                     if is_valid_route:
@@ -218,7 +233,7 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
                                 
                                 if args.show_prog and (not nd or clean_manifest_path not in unique_progress_paths):
                                     if args.show_source:
-                                        print(f"New path/file: {clean_manifest_path}  [Source File: {manifest_path.lstrip('/')}'")
+                                        print(f"New path/file: {clean_manifest_path}  [Source File: {manifest_path.lstrip('/')}")
                                     else:
                                         print(f"New path/file: {clean_manifest_path}")
                                     unique_progress_paths.add(clean_manifest_path)
@@ -234,11 +249,14 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
                 sw_res = requests.get(urljoin(target, sw_path), headers=E_HEADER, impersonate=impersonate_settings, timeout=4)
                 swct = sw_res.headers.get('Content-Type', '').lower()
                 
-                is_legit_sw = sw_res.status_code == 200 and ('javascript' in swct or 'ecmascript' in swct) and 'html' not in swct
+                is_legit_sw = sw_res.status_code == 200 and ('javascript' in swct or 'ecmascript' in swct) and 'html' not in swct and not is_false_positive(sw_res.text, shell_content, home_content)
                 
                 if is_legit_sw:
                     e_files.append(sw_path)
                     found_paths.add(sw_path)
+                    if args.show_prog and (not nd or sw_path not in unique_progress_paths):
+                        print(f"New path/file: {sw_path}")
+                        unique_progress_paths.add(sw_path)
                     
                     if args.depth is None or args.depth > 0:
                         paths = re.findall(r'["\'`](https?://[^"\']+|//[^"\']+|\/[^"\']+)["\'`]', sw_res.text)
@@ -275,9 +293,12 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
         # openid
         try:
             oidc_res = requests.get(urljoin(target, "/.well-known/openid-configuration"), headers=E_HEADER, impersonate=impersonate_settings, timeout=4)
-            if oidc_res.status_code == 200 and "authorization_endpoint" in oidc_res.text and "issuer" in oidc_res.text:
+            if oidc_res.status_code == 200 and "authorization_endpoint" in oidc_res.text and "issuer" in oidc_res.text and not is_false_positive(oidc_res.text, shell_content, home_content):
                 e_files.append("/.well-known/openid-configuration")
                 found_paths.add("/.well-known/openid-configuration")
+                if args.show_prog and (not nd or '/.well-known/openid-configuration' not in unique_progress_paths):
+                    print("New path/file: /.well-known/openid-configuration")
+                    unique_progress_paths.add('/.well-known/openid-configuration')
                 if args.depth is None or args.depth > 0:
                     try:
                         # json format for openidconfig
@@ -317,8 +338,46 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
                                 else:
                                     print(f"New path/file: {clean_oidc_path}")
                                 unique_progress_paths.add(clean_oidc_path)
+
         except (KeyboardInterrupt, SystemExit):
             print("Scan cancelled by user.")
             sys.exit(0)
         except: pass
-    return e_files, xml_files, xml_depths
+        # openapi / swagger specifications
+        for swagger_path in ["/openapi.json", "/swagger.json"]:
+            try:
+                swagger_url = urljoin(target, swagger_path)
+                swagger_res = requests.get(swagger_url, headers=E_HEADER, impersonate=impersonate_settings, timeout=4)
+                if swagger_res.status_code == 200 and "paths" in swagger_res.text and not is_false_positive(swagger_res.text, shell_content, home_content):
+                    e_files.append(swagger_path)
+                    found_paths.add(swagger_path)
+                    
+                    if args.show_prog and (not nd or swagger_path not in unique_progress_paths):
+                        print(f"New path/file: {swagger_path}")
+                        unique_progress_paths.add(swagger_path)
+                    
+                    if args.depth is None or args.depth > 0:
+                        try:
+                            spec_data = json.loads(swagger_res.text)
+                            paths_dict = spec_data.get("paths", {})
+                            for route in paths_dict.keys():
+                                clean_route = route.strip()
+                                if not clean_route.startswith('/'):
+                                    clean_route = '/' + clean_route
+                                    
+                                if clean_route and clean_route not in found_paths:
+                                    found_paths.add(clean_route)
+                                    if args.show_prog and (not nd or clean_route not in unique_progress_paths):
+                                        if args.show_source:
+                                            print(f"New path/file: {clean_route}  [Source File: {swagger_path.lstrip('/')}]")
+                                        else:
+                                            print(f"New path/file: {clean_route}")
+                                        unique_progress_paths.add(clean_route)
+                        except Exception:
+                            pass
+            except (KeyboardInterrupt, SystemExit):
+                print("Scan cancelled by user.")
+                sys.exit(0)
+            except: 
+                pass
+    return e_files

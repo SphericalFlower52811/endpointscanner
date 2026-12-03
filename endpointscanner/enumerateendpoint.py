@@ -9,18 +9,20 @@ import sys #used for sys.exit
 from urllib.parse import urljoin, urlparse
 import time
 import secrets
+import re
 #imports from other files
 from .browser import gethtmlafterload
 from .ratelimittester import async_rate_test
 from .identifyjs import identify_javascript_type
-from .miscfuncs import checktime, check_if_local, startcodeargs, testhttpprotocol, checkserveruptime, verifyeacheslprotocol, timeout_input
+from .miscfuncs import check_if_local, startcodeargs, testhttpprotocol, checkserveruptime, verifyeacheslprotocol, timeout_input
 from .outputendpointsfound import display_and_save_results
 from .headerconfig import HEADER
 from .mapfiles import scrape_structure_files
-from .scrapefiles import tag_soup_scrape, initial_html_scrape, recursive_script_crawler, recursive_xml_crawler
+from .scrapefiles import tag_soup_scrape, initial_html_scrape, recursive_crawler
 from .filtersort import sort_endpoints
 
 def main():
+    start_time = time.perf_counter()
     #jspdf 
     JSPDF_SIGNATURE_KEYS = {
         "/ASCII85Decode", "/ASCII85Encode", "/ASCIIHexDecode", "/ASCIIHexEncode", 
@@ -136,6 +138,7 @@ def main():
         serveruptime = checkserveruptime(target, HEADER, impersonate_settings, args)
         start_test_time = time.perf_counter()
         #hardcoded dangerous endpoints to test, disabled by -dse
+        #remove openapi.json this upd
         if not args.disable_sensitive_endpoint:
             SENSITIVE_ENDPOINT = {
                 "/.env", "/.env.local", "/.env.production", "/.env.development", "/.env.dev",
@@ -151,21 +154,21 @@ def main():
                 "/.gitlab-ci.yml", "/.github/workflows/main.yml", "/graphql", "/api/graphql", "/_graphql", "/.git", "/.git/packed-refs"
             }
         else:
-            SENSITIVE_ENDPOINT = {}
+            SENSITIVE_ENDPOINT = set()
 
         results_200, results_dead, results_30x = [], [], []
         results_services, results_ext, results_subd = [], [], []
         results_frameworks, results_assets, results_protected = [], [], []
         invalidated_endpoints = []
+        invalidated_count = 0 
         emscripten_vfs_detected = False
-        #actually test these in 7.6
-        found_paths = set(SENSITIVE_ENDPOINT) if SENSITIVE_ENDPOINT else set()
+        #actually test these in 7.6, below the fake page thing.
+        found_paths = set()
         discovered_in_js = {}
         scanned_xmls = set()
         scanned_js = set()
         scanned_html = set()
 
-        e_files, xml_files, xml_depths = scrape_structure_files(args, target, HEADER, impersonate_settings, found_paths, unique_progress_paths, nd, USELESSSTUFF)
         main_html = ""
         base_res = requests.get(
             target, 
@@ -173,6 +176,7 @@ def main():
             impersonate=impersonate_settings, 
             timeout=10
         )
+        home_content = base_res.text
         fake_path = f"/very-fake-page-123456123456abcdefg_{secrets.token_hex(16)}"
         if not args.only_res:
             if args.no_headless:
@@ -201,8 +205,6 @@ def main():
                     print("It is recommended to use the -nh flag to see what is happening in the headless browser to see if it is actually blocked by a captcha and if it was a false positive.")
                     print("If this was a false positive, use the -ndc (--no-detect-captcha) flag to disable exiting.")
                     user_exits = False; sys.exit(1)
-                else:
-                    if args.pipeable: print("Script will not be exited, as --no-detect-captcha flag was passed. Script will continue.")
         except (KeyboardInterrupt, SystemExit):
             if user_exits:
                 print("Scan stopped by user.")
@@ -212,12 +214,13 @@ def main():
                 print("Scan cancelled by user.") #for web version if i make it
                 sys.exit(0)
             if not args.pipeable: print(f"Error starting up headless browser. Using base request to scan {target}")
-            main_html = base_res.text
+            main_html = home_content
         cprs = args.path_sub #custom path normalization replacement string
         #identify js stacks.
         js_stack = []
-        identify_javascript_type(html=main_html, headers=None, current_stack=js_stack)
+        identify_javascript_type(html=main_html, headers=base_res.headers, current_stack=js_stack)
         fake_url = urljoin(target, fake_path)
+        shell_content = ""
         try:
             fake_res = requests.get(fake_url, cookies=session_cookies, headers=HEADER, impersonate=impersonate_settings, timeout=10)
             shell_content = fake_res.text
@@ -228,15 +231,14 @@ def main():
                 print("Fake path test finished.")
             else:
                 print("Headless browser & fake path test finished.")
+        e_files = scrape_structure_files(args, target, HEADER, impersonate_settings, found_paths, unique_progress_paths, nd, USELESSSTUFF, shell_content, home_content)
         if not args.pipeable: print("\nScraping files...")
         try:
             patterns = [
-                r'["\'`](/[a-zA-Z0-9_\-\./{}:~%\?#=]*?)["\'`]', 
-                r'(?<![a-zA-Z0-9_\-])(?:path|href|to|post|get|patch|put|delete|head|options|query)[\s]*[:=\(\|]+[\s]*["\'`](/?[a-zA-Z0-9_\-\./{}:\$~%<>\?#=]*[\./][a-zA-Z0-9_\-\./{}:\$~%<>\?#=]*?)["\'`]',
-                r'["\'`](https?://[a-zA-Z0-9_\-\./{}:\$~%\?#=]+)["\'`]',
-                r'url\([\'"`]?(/[a-zA-Z0-9_\-\./{}:\$~%<>\?#=]+)[\'"`]?\)' 
+                r'(["\'`])((?:\$\{[^}]*\}|\{[^{}]*\})?(?:/|\.\.?/)[a-zA-Z0-9_\-./{}:$~%?#=&+@()]*?)\1',
+                r'(["\'`])(https?://[a-zA-Z0-9_\-./{}:$~%?#=;&+@]+)\1',
+                r'url\((["\'`]?)(/[a-zA-Z0-9_\-./{}:$~%<>\?#=]+)\1\)'
             ]
-
             checktimestatusalready = None
             #scrape files
             js_files = tag_soup_scrape(
@@ -251,36 +253,75 @@ def main():
                                 start_test_time, checktimestatusalready, autoinput_timeout
                             )
             #scrape js
-            emscripten_vfs_detected, start_test_time, checktimestatusalready = recursive_script_crawler(
+            emscripten_vfs_detected, start_test_time, checktimestatusalready = recursive_crawler(
                                         args, target, HEADER, session_cookies, impersonate_settings,
                                         verified_esl_domains, verified_esl_scripts, patterns,
                                         JSPDF_SIGNATURE_KEYS, PYODIDE_VFS_PRECISION_PATTERNS,
                                         cprs, ignored_extensions, USELESSSTUFF, nd,
-                                        found_paths, js_files, scanned_js, discovered_in_js, unique_progress_paths, js_stack,
+                                        found_paths, js_files, scanned_js, scanned_xmls, discovered_in_js, unique_progress_paths, js_stack,
                                         start_test_time, checktimestatusalready, autoinput_timeout
                                     )
-            #scrape xml
-            start_test_time, checktimestatusalready = recursive_xml_crawler(
-                args, target, HEADER, session_cookies, impersonate_settings,
-                verified_esl_domains, verified_esl_scripts, USELESSSTUFF, nd,
-                found_paths, xml_files, xml_depths, unique_progress_paths,
-                start_test_time, checktimestatusalready, autoinput_timeout
-            )
+            
+            #check map files
+            if not args.disable_sensitive_endpoint:
+                for js_path in js_files:
+                    clean_js_path = urlparse(js_path).path
+                    if not clean_js_path.startswith('/'):
+                        clean_js_path = '/' + clean_js_path
+                    SENSITIVE_ENDPOINT.add(f"{clean_js_path}.map")
 
             if not args.only_res:
                 print(f"\nDetected JS Stack: {' + '.join(js_stack) if js_stack else 'Unknown JS Stack'}")
-            found_paths = [f"{target}{p}" if p.startswith("/") else p for p in found_paths]
+            found_paths = [urljoin(target + "/", p) if not p.startswith(("http://", "https://")) else p for p in found_paths]
             # remove # because website.com/path#... is just /path but diff locations, it's the exact same page.
             found_paths = [path.split('#')[0] if '#' in path else path for path in found_paths]
+            valid_found_paths = set()
+            for p in found_paths:
+                p = p.strip()
+                parsed_path = urlparse(p).path
+                lower_path = parsed_path.lower()
+
+                if '%3c' in lower_path or '%3e' in lower_path or 'data:' in lower_path:
+                    if p not in invalidated_endpoints:
+                        invalidated_endpoints.append(p)
+                        invalidated_count += 1
+                    continue
+
+                if '<' in parsed_path or '>' in parsed_path:
+                    segments = [seg for seg in parsed_path.split('/') if seg]
+                    has_invalid_brackets = any(
+                        ('<' in seg or '>' in seg) and not re.match(r'^<[a-zA-Z_][a-zA-Z0-9_:]*>$', seg)
+                        for seg in segments
+                    )
+                    if has_invalid_brackets:
+                        if p not in invalidated_endpoints:
+                            invalidated_endpoints.append(p)
+                            invalidated_count += 1
+                        continue
+
+                if not any(c.isalnum() for c in parsed_path):
+                    if p not in invalidated_endpoints:
+                        invalidated_endpoints.append(p)
+                        invalidated_count += 1
+                else:
+                    valid_found_paths.add(p)
+
+            found_paths = list(valid_found_paths)
             if emscripten_vfs_detected:
                 found_paths = list({
-                        i.strip() for i in found_paths 
-                        if (urlparse(i).path if "://" in i else i).strip() not in ["/dev", "/dev/"] 
-                        and not (urlparse(i).path if "://" in i else i).strip().startswith('/tmp/')
-                        and not i.rstrip('/') == target
-                    })
+                    i.strip()
+                    for i in found_paths
+                    if i.strip() and i.strip().rstrip('/') != target
+                    if any(c.isalnum() for c in urlparse(i.strip()).path)
+                    if not any(re.match(vp, urlparse(i.strip()).path, re.IGNORECASE) for vp in PYODIDE_VFS_PRECISION_PATTERNS)
+                })
             else:
-                found_paths = list({path.strip() for path in found_paths if path.strip() and not path.rstrip('/') == target})
+                found_paths = list({
+                    i.strip()
+                    for i in found_paths
+                    if i.strip() and i.strip().rstrip('/') != target
+                    if any(c.isalnum() for c in urlparse(i.strip()).path)
+                })
             unsorted = []
             
             assets_suffix = "" if args.show_assets else " (Hidden, use --show-media or -m to show)"
@@ -335,8 +376,7 @@ def main():
                         sys.exit(0)
             else:
                 if not args.pipeable: print(f"\nTotal paths found: {len(found_paths)}")
-
-            invalidated_count = 0        
+       
             S_HEADER = HEADER.copy()
             S_HEADER["Cache-Control"] = "no-cache"
             S_HEADER["Pragma"] = "no-cache"
@@ -345,9 +385,8 @@ def main():
             #illegal characters to be inside a url to remove false positives.
             backslash = chr(92) #because \ escapes quotes, because of stuff like \n \t.
             disallowed_url_chars = {
-                '"', '<', '>', backslash, '^', '`', '{', '|', '}', '[', ']', "'"
+                '"', backslash, '^', '`', '|', '[', ']', "'"
             }
-
             start_test_time, checktimestatusalready, invalidated_count = sort_endpoints(
                 args, target, S_HEADER, session_cookies, impersonate_settings, shell_content,
                 disallowed_url_chars, autoinput_timeout, found_paths, discovered_in_js,
@@ -360,7 +399,7 @@ def main():
             #filter external links
             results_ext = list({el for el in results_ext if len(el) >= 4})
             all_scanned_sources = list(e_files) + list(scanned_html) + list(scanned_xmls) + list(scanned_js)
-
+            time_taken = time.perf_counter() - start_time
             display_and_save_results(
                 args, show_dead, target,
                 results_200, results_services, results_ext, results_subd,
@@ -369,8 +408,10 @@ def main():
                 assets_suffix, dead_suffix, invalidated_suffix,
                 all_scanned_sources,
                 unsorted_paths, invalidated_count,
-                invalidated_endpoints
+                invalidated_endpoints, time_taken
             )
+            if not args.pipeable:
+                print(f"Time taken to scan endpoints: {time_taken:.2f} seconds", file=sys.stderr)
 
             if args.ratelimit is not None:
                 num = args.ratelimit
