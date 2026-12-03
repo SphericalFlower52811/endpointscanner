@@ -81,6 +81,10 @@ def display_and_save_results(
                 if args.only_external and what_to_output["ext"]:
                     print("\n---- EXTERNAL LINKS ----")
                     print("\n".join(f"  {p}" for p in what_to_output["ext"]))
+                if args.still_show_invalid:
+                    if invalidated_endpoints:
+                        print("\n----INVALIDATED (-ssi passed)----")
+                        print("\n".join(f"  {p}" for p in invalidated_endpoints))
                 if args.show_source:
                     print(f"\n\n----Files Scanned----")
                     if all_scanned_sources: print("\n".join(f" - {f}" for f in sorted(set(all_scanned_sources))))

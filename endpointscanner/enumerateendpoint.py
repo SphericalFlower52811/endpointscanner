@@ -279,12 +279,33 @@ def main():
             for p in found_paths:
                 p = p.strip()
                 parsed_path = urlparse(p).path
+                lower_path = parsed_path.lower()
+
+                if '%3c' in lower_path or '%3e' in lower_path or 'data:' in lower_path:
+                    if p not in invalidated_endpoints:
+                        invalidated_endpoints.append(p)
+                        invalidated_count += 1
+                    continue
+
+                if '<' in parsed_path or '>' in parsed_path:
+                    segments = [seg for seg in parsed_path.split('/') if seg]
+                    has_invalid_brackets = any(
+                        ('<' in seg or '>' in seg) and not re.match(r'^<[a-zA-Z_][a-zA-Z0-9_:]*>$', seg)
+                        for seg in segments
+                    )
+                    if has_invalid_brackets:
+                        if p not in invalidated_endpoints:
+                            invalidated_endpoints.append(p)
+                            invalidated_count += 1
+                        continue
+
                 if not any(c.isalnum() for c in parsed_path):
                     if p not in invalidated_endpoints:
                         invalidated_endpoints.append(p)
                         invalidated_count += 1
                 else:
                     valid_found_paths.add(p)
+
             found_paths = list(valid_found_paths)
             if emscripten_vfs_detected:
                 found_paths = list({
@@ -364,7 +385,7 @@ def main():
             #illegal characters to be inside a url to remove false positives.
             backslash = chr(92) #because \ escapes quotes, because of stuff like \n \t.
             disallowed_url_chars = {
-                '"', '<', '>', backslash, '^', '`', '{', '|', '}', '[', ']', "'"
+                '"', backslash, '^', '`', '|', '[', ']', "'"
             }
             start_test_time, checktimestatusalready, invalidated_count = sort_endpoints(
                 args, target, S_HEADER, session_cookies, impersonate_settings, shell_content,

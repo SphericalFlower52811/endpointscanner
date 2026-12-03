@@ -168,6 +168,8 @@ endpointscanner example.com -oo -o examplescan.txt
 - Improved regex
 - Fixed bug where paths would not have url parameters
 - Made script remove redundant `./` in paths, like example.com/./example as it is just example.com/example.
+- EndpointScanner now scans every page it finds in the website, not just code files. Can be disabled in SPAs via the `-spa` flag
+- `openapi.json` and `swagger.json` are considered structure files and will be scanned for endpoints by default
 
 ### Bug Fixes/Code improvements
 
