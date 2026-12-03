@@ -338,8 +338,46 @@ def scrape_structure_files(args, target, HEADER, impersonate_settings, found_pat
                                 else:
                                     print(f"New path/file: {clean_oidc_path}")
                                 unique_progress_paths.add(clean_oidc_path)
+
         except (KeyboardInterrupt, SystemExit):
             print("Scan cancelled by user.")
             sys.exit(0)
         except: pass
+        # openapi / swagger specifications
+        for swagger_path in ["/openapi.json", "/swagger.json"]:
+            try:
+                swagger_url = urljoin(target, swagger_path)
+                swagger_res = requests.get(swagger_url, headers=E_HEADER, impersonate=impersonate_settings, timeout=4)
+                if swagger_res.status_code == 200 and "paths" in swagger_res.text and not is_false_positive(swagger_res.text, shell_content, home_content):
+                    e_files.append(swagger_path)
+                    found_paths.add(swagger_path)
+                    
+                    if args.show_prog and (not nd or swagger_path not in unique_progress_paths):
+                        print(f"New path/file: {swagger_path}")
+                        unique_progress_paths.add(swagger_path)
+                    
+                    if args.depth is None or args.depth > 0:
+                        try:
+                            spec_data = json.loads(swagger_res.text)
+                            paths_dict = spec_data.get("paths", {})
+                            for route in paths_dict.keys():
+                                clean_route = route.strip()
+                                if not clean_route.startswith('/'):
+                                    clean_route = '/' + clean_route
+                                    
+                                if clean_route and clean_route not in found_paths:
+                                    found_paths.add(clean_route)
+                                    if args.show_prog and (not nd or clean_route not in unique_progress_paths):
+                                        if args.show_source:
+                                            print(f"New path/file: {clean_route}  [Source File: {swagger_path.lstrip('/')}]")
+                                        else:
+                                            print(f"New path/file: {clean_route}")
+                                        unique_progress_paths.add(clean_route)
+                        except Exception:
+                            pass
+            except (KeyboardInterrupt, SystemExit):
+                print("Scan cancelled by user.")
+                sys.exit(0)
+            except: 
+                pass
     return e_files
