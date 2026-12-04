@@ -177,6 +177,7 @@ endpointscanner example.com -oo -o examplescan.txt
 - removed `COMPARISON.md` because im too lazy to maintain the benchmark
 - Print time taken when scraping is finished
 - Added JSON output.
+- Asynchronous scanning
 
 ### Bug Fixes/Code improvements
 
@@ -186,18 +187,16 @@ endpointscanner example.com -oo -o examplescan.txt
 
 ## Plans for next version and the future
 
-Version 7.6:
+Version 7.7:
 
-- Fixing a URL parameter problem in the tool
-- Further improving regex
-- Scanning `openapi.json` for paths
 - properly checking sensitive endpoints
+- Scanning all subdomains of websites
 
 ## Weaknesses
 
 - On Server-Side Rendered websites like PHP websites, there are literally no frontend code files for EndpointScanner to scan hence it will fail on those types of websites. (Keep in mind EndpointScanner is still top-tier when it comes to the modern web)
 - If there is a login page, the script will either show that all of the pages require login, or label all of them as 403 (if sorting is enabled).
-- If there are shells (e.g. React SPA shells) in the page, it may give false positives for sensitive endpoints. If you see sensitive endpoints in the scan, they may not actually be exposed on the website if the website has a shell. (E.g. .gitignore, .env.local). This will be fixed in update 7.6
+- If there are shells (e.g. React SPA shells) in the page, it may give false positives for sensitive endpoints. If you see sensitive endpoints in the scan, they may not actually be exposed on the website if the website has a shell. (E.g. .gitignore, .env.local). This will be fixed in update 7.7
 
 ai assisted code btw
 
