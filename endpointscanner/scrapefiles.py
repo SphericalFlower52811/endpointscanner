@@ -55,25 +55,25 @@ def tag_soup_scrape(
             
         is_internal = not asset_domain or asset_domain == target_netloc
         is_allowed_asset = is_internal or is_allowed_external_asset(full_asset_url)
-        
-        if is_allowed_asset:
-            if asset_clean.lower().endswith(('.js', '.mjs', '.cjs', '.wxs', '.css')):
+
+        if asset_clean.lower().endswith(('.js', '.mjs', '.cjs', '.wxs', '.css')):
+            if is_allowed_asset:
                 if args.depth is None or args.depth > 0:  
                     if full_asset_url not in js_files:
                         js_files.append(full_asset_url)
-                if full_asset_url not in found_paths:
-                    found_paths.add(full_asset_url)
-            
-            if asset_path and asset_path != "/":
-                clean_path = '/' + asset_path.lstrip('/')
-                if clean_path not in found_paths:
-                    found_paths.add(clean_path)
-                    if args.show_prog:
-                        if not nd or clean_path not in unique_progress_paths:
-                            print(f"Found: {clean_path}")
-                            unique_progress_paths.add(clean_path)
-                            if args.show_source:
-                                print(f"  └─ Source File: {current_filename}")
+            if full_asset_url not in found_paths:
+                found_paths.add(full_asset_url)
+
+        if asset_path or asset_domain:
+            clean_path = full_asset_url if asset_domain and asset_domain != target_netloc else ('/' + asset_path.lstrip('/') if asset_path else '/')
+            if clean_path not in found_paths:
+                found_paths.add(clean_path)
+                if args.show_prog:
+                    if not nd or clean_path not in unique_progress_paths:
+                        print(f"Found: {clean_path}")
+                        unique_progress_paths.add(clean_path)
+                        if args.show_source:
+                            print(f"  └─ Source File: {current_filename}")
     return js_files
 
 def initial_html_scrape(
@@ -243,6 +243,16 @@ def recursive_crawler(
                     found_paths.add(target_asset_url)
                     js_depths[target_asset_url] = 1
                     work_queue.append(('js', target_asset_url, 1))
+            elif not args.spa and is_page_like(path):
+                target_page_url = urljoin(target, path)
+                page_netloc = urlparse(target_page_url).netloc.lower()
+                is_safe_page = (page_netloc == target_netloc
+                                or page_netloc in allowed_domain_netlocs
+                                or any(target_page_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
+                r_ident = urlparse(target_page_url).path
+                if is_safe_page and r_ident not in page_identities:
+                    page_identities.add(r_ident)
+                    work_queue.append(('page', target_page_url, 1))
         if not args.disable_structure_files:
             allowed_xml_netlocs = {urlparse(d).netloc.lower() for d in verified_esl_domains if d}
             for f in list(found_paths):
@@ -348,7 +358,7 @@ def recursive_crawler(
                                 new_xml.append((nested_asset_url, current_depth + 1))
             for inline_tag in local_soup.find_all('script'):
                 if inline_tag.string:
-                    inline_chunks = re.findall(r'["\'](/?[a-zA-Z0-9_\-\./]+\.(?:js|mjs|cjs|css|wxs))["\']', inline_tag.string)
+                    inline_chunks = re.findall(r'["\'](/?[a-zA-Z0-9_\-\./]+\.(?:js|mjs|cjs|css|wxs|json|wasm|map|txt|xml|pdf|zip|gz))["\']', inline_tag.string)
                     for c in inline_chunks:
                         clean_c = c if c.startswith('/') else '/' + c
                         nested_inline_url = urljoin(js_url, clean_c)
@@ -494,19 +504,24 @@ def recursive_crawler(
             if not resolved_rel_path.startswith('/'):
                 resolved_rel_path = '/' + resolved_rel_path
 
-            if resolved_rel_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./", "./", "../", ".", ".."]: continue
-            
-            nested_safe = (not nested_netloc 
-                           or nested_netloc == target_netloc 
-                           or nested_netloc in allowed_domain_netlocs
-                           or any(nested_asset_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
+            is_internal = not nested_netloc or nested_netloc == target_netloc
+            is_root_path = resolved_rel_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./", "./", "../", ".", ".."]
 
-            if resolved_rel_path not in discovered_in_js:
-                discovered_in_js[resolved_rel_path] = resolved_rel_path
+            if is_internal and is_root_path: continue
+
+            track_path = nested_asset_url if not is_internal else resolved_rel_path
+
+            nested_safe = (not nested_netloc 
+                            or nested_netloc == target_netloc 
+                            or nested_netloc in allowed_domain_netlocs
+                            or any(nested_asset_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
+
+            if track_path not in discovered_in_js:
+                discovered_in_js[track_path] = track_path
                 found_paths.add(nested_asset_url)
-                if args.show_prog and (not nd or resolved_rel_path not in unique_progress_paths):
-                    print(f"Found: {resolved_rel_path}")
-                    unique_progress_paths.add(resolved_rel_path)
+                if args.show_prog and (not nd or track_path not in unique_progress_paths):
+                    print(f"Found: {track_path}")
+                    unique_progress_paths.add(track_path)
                     if args.show_source: print(f"  └─ Source File: {page_url}")
 
             if nested_safe:
@@ -530,7 +545,7 @@ def recursive_crawler(
                             new_xml.append((nested_asset_url, current_depth + 1))
         for inline_tag in local_soup.find_all('script'):
             if inline_tag.string:
-                for c in re.findall(r'["\'](/?[a-zA-Z0-9_\-\./]+\.(?:js|mjs|cjs|css|wxs))["\']', inline_tag.string):
+                for c in re.findall(r'["\'](/?[a-zA-Z0-9_\-\./]+\.(?:js|mjs|cjs|css|wxs|json|wasm|map|txt|xml|pdf|zip|gz))["\']', inline_tag.string):
                     clean_c = c if c.startswith('/') else '/' + c
                     nested_inline_url = urljoin(page_url, clean_c)
                     parsed_inline = urlparse(nested_inline_url)
