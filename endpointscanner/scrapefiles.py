@@ -32,6 +32,8 @@ def tag_soup_scrape(
             return True
         return False
 
+    parse_exts_tuple = ('.js', '.mjs', '.cjs', '.wxs', '.css')
+
     for tag in soup.find_all(True): 
         raw_asset = tag.get('src') or tag.get('href')
         if not raw_asset:
@@ -56,7 +58,7 @@ def tag_soup_scrape(
         is_internal = not asset_domain or asset_domain == target_netloc
         is_allowed_asset = is_internal or is_allowed_external_asset(full_asset_url)
 
-        if asset_clean.lower().endswith(('.js', '.mjs', '.cjs', '.wxs', '.css')):
+        if asset_clean.lower().endswith(parse_exts_tuple):
             if is_allowed_asset:
                 if args.depth is None or args.depth > 0:  
                     if full_asset_url not in js_files:
@@ -178,7 +180,6 @@ def initial_html_scrape(
     return start_test_time, checktimestatusalready
 
 PAGE_EXTS = ('.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.shtml')
-NON_PAGE_PREFIXES = ('/api', '/v1', '/v2', '/v3', '/v4', '/v5', '/graphql', '/socket.io', '/static', '/assets')
 ASSET_EXTS = ('.js', '.mjs', '.cjs', '.css', '.wxs', '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif',
                '.ico', '.woff', '.woff2', '.ttf', '.map', '.json', '.txt', '.xml', '.wasm', '.pdf', '.zip', '.gz')
 SITEMAP_EXTS = ('.xml', '.txt', '.rss', '.atom', '.gz', '.zip')
@@ -190,8 +191,6 @@ def is_page_like(path):
     if "." in base:
         ext = "." + base.rsplit(".", 1)[-1].lower()
     if ext in ASSET_EXTS:
-        return False
-    if p.lower().startswith(NON_PAGE_PREFIXES):
         return False
     if ext == "" or ext in PAGE_EXTS:
         return True
@@ -228,10 +227,13 @@ def recursive_crawler(
     for j in js_files:
         work_queue.append(('js', j, js_depths.get(j, 1)))
 
+    parse_and_html_tuple = ('.js', '.html', '.htm', '.mjs', '.cjs', '.wxs', '.css')
+    parse_exts_tuple = ('.js', '.mjs', '.cjs', '.wxs', '.css')
+
     if args.depth is None or args.depth > 0:
         for path in list(found_paths):
             ext_check = path.split("?")[0].split("#")[0]
-            if ext_check.lower().endswith(('.js', '.html', '.htm', '.mjs', '.cjs', '.wxs', '.css')) and ext_check.lower() not in ['sw.js', 'service-worker.js']:
+            if ext_check.lower().endswith(parse_and_html_tuple) and ext_check.lower() not in ['sw.js', 'service-worker.js']:
                 target_asset_url = urljoin(target, path)
                 asset_netloc = urlparse(target_asset_url).netloc.lower()
                 is_safe_asset = (asset_netloc == target_netloc
@@ -345,7 +347,7 @@ def recursive_crawler(
                                or any(nested_asset_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
                 if nested_safe:
                     ext_check = clean_src.split("?")[0].split("#")[0]
-                    if ext_check.lower().endswith(('.js', '.html', '.htm', '.mjs', '.cjs', '.wxs', '.css')):
+                    if ext_check.lower().endswith(parse_and_html_tuple):
                         if can_deeper and nested_asset_url not in js_files and ext_check not in js_identities:
                             js_identities.add(ext_check); js_files.append(nested_asset_url)
                             js_depths[nested_asset_url] = current_depth + 1
@@ -366,7 +368,7 @@ def recursive_crawler(
                         safe = (n_netloc == target_netloc or n_netloc in allowed_domain_netlocs
                                 or any(nested_inline_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
                         ident = clean_c.split("?")[0].split("#")[0]
-                        if safe and can_deeper and nested_inline_url not in js_files and ident not in js_identities:
+                        if safe and can_deeper and not ident.lower().endswith('.json') and nested_inline_url not in js_files and ident not in js_identities:
                             js_identities.add(ident); js_files.append(nested_inline_url)
                             js_depths[nested_inline_url] = current_depth + 1
                             new_js.append((nested_inline_url, current_depth + 1))
@@ -434,7 +436,7 @@ def recursive_crawler(
                                     or any(resolved_found.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
 
                     ext_check = parsed_res.path.split("?")[0].split("#")[0]
-                    is_js_ref = ext_check.lower().endswith(('.js', '.html', '.htm', '.mjs', '.cjs', '.wxs', '.css'))
+                    is_js_ref = ext_check.lower().endswith(parse_and_html_tuple)
                     
                     if is_js_ref and is_crawlable:
                         resolved_ident = parsed_res.path
@@ -526,7 +528,7 @@ def recursive_crawler(
 
             if nested_safe:
                 ext_check = clean_src.split("?")[0].split("#")[0]
-                if ext_check.lower().endswith(('.js', '.mjs', '.cjs', '.css', '.wxs')):
+                if ext_check.lower().endswith(parse_exts_tuple):
                     if can_deeper and nested_asset_url not in js_files and ext_check not in js_identities:
                         js_identities.add(ext_check); js_files.append(nested_asset_url)
                         js_depths[nested_asset_url] = current_depth + 1
@@ -553,7 +555,7 @@ def recursive_crawler(
                     safe = (n_netloc == target_netloc or n_netloc in allowed_domain_netlocs
                             or any(nested_inline_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
                     ident = clean_c.split("?")[0].split("#")[0]
-                    if safe and can_deeper and nested_inline_url not in js_files and ident not in js_identities:
+                    if safe and can_deeper and not ident.lower().endswith('.json') and nested_inline_url not in js_files and ident not in js_identities:
                         js_identities.add(ident); js_files.append(nested_inline_url)
                         js_depths[nested_inline_url] = current_depth + 1
                         new_js.append((nested_inline_url, current_depth + 1))

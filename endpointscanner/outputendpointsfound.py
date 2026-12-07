@@ -367,7 +367,7 @@ def display_and_save_results(
             if clean_found_paths:
                 print("\n".join(clean_found_paths))
             if args.still_show_invalid:
-                if not args.pipeable: print('----Invalidated (-ssi passed)----\n')
+                if not args.pipeable: print('\n----Invalidated (-ssi passed)----\n')
                 print("\n".join(invalidated_endpoints))
                 
             if args.show_source:
