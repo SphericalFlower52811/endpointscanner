@@ -162,7 +162,7 @@ def main():
         invalidated_endpoints = []
         invalidated_count = 0 
         emscripten_vfs_detected = False
-        #actually test these in 7.6, below the fake page thing.
+        #actually test these in 7.7, below the fake page thing.
         found_paths = set()
         discovered_in_js = {}
         scanned_xmls = set()

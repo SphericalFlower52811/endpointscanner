@@ -1,4 +1,4 @@
-# EndpointScanner: Website Endpoint Scanner and Rate Limit Tester (Version 7.6)
+# EndpointScanner: Website Endpoint Scanner and Rate Limit Tester (Version 7.6.1)
 
 **Source code at: [EndpointScanner Repository](https://github.com/SphericalFlower52811/endpointscanner)**
 
@@ -165,7 +165,7 @@ endpointscanner example.com -oo -o examplescan.txt
 
 ## Release notes
 
-### New features in update 7.6
+### New features in update 7.6.1
 
 - `.map` files are added into sensitive endpoints
 - Added request and fetch to regex instead of just href, path, to, and http methods
@@ -181,9 +181,15 @@ endpointscanner example.com -oo -o examplescan.txt
 
 ### Bug Fixes/Code improvements
 
+#### 7.6
+
 - Fixed bug where invalidated endpoints would not start with the target domain
 - Fixed bug where structure files like robots.txt would have false positives, as scanner did not check if it was a false positive
 - Fixed bug where scraper would not scrape paths like "./admin"
+
+#### 7.6.1
+
+- Improved scraping to properly find external links and target paths
 
 ## Plans for next version and the future
 
