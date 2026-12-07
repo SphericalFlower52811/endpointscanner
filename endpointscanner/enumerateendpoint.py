@@ -162,7 +162,7 @@ def main():
         invalidated_endpoints = []
         invalidated_count = 0 
         emscripten_vfs_detected = False
-        #actually test these in 7.6, below the fake page thing.
+        #actually test these in 7.7, below the fake page thing.
         found_paths = set()
         discovered_in_js = {}
         scanned_xmls = set()
@@ -275,10 +275,18 @@ def main():
             found_paths = [urljoin(target + "/", p) if not p.startswith(("http://", "https://")) else p for p in found_paths]
             # remove # because website.com/path#... is just /path but diff locations, it's the exact same page.
             found_paths = [path.split('#')[0] if '#' in path else path for path in found_paths]
+            target_netloc = urlparse(target).netloc.lower()
+            target_clean = target.strip().rstrip('/')
             valid_found_paths = set()
+            
             for p in found_paths:
-                p = p.strip()
-                parsed_path = urlparse(p).path
+                p_clean = p.strip()
+                if p_clean.rstrip('/') == target_clean:
+                    valid_found_paths.add(p)
+                    continue
+
+                parsed_res = urlparse(p_clean)
+                parsed_path = parsed_res.path
                 lower_path = parsed_path.lower()
 
                 if '%3c' in lower_path or '%3e' in lower_path or 'data:' in lower_path:
@@ -299,7 +307,9 @@ def main():
                             invalidated_count += 1
                         continue
 
-                if not any(c.isalnum() for c in parsed_path):
+                is_internal = not parsed_res.netloc or parsed_res.netloc.lower() == target_netloc
+
+                if is_internal and not any(c.isalnum() for c in parsed_path):
                     if p not in invalidated_endpoints:
                         invalidated_endpoints.append(p)
                         invalidated_count += 1
