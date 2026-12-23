@@ -204,8 +204,6 @@ Version 7.7:
 - If there is a login page, the script will either show that all of the pages require login, or label all of them as 403 (if sorting is enabled).
 - If there are shells (e.g. React SPA shells) in the page, it may give false positives for sensitive endpoints. If you see sensitive endpoints in the scan, they may not actually be exposed on the website if the website has a shell. (E.g. .gitignore, .env.local). This will be fixed in update 7.7
 
-ai assisted code btw
-
 # Legal Disclaimer
 
 Note that this tool is strictly meant for **authorised** testing and security research. Running this script on websites where you are not permitted to do so can result in legal action. The author of this script assumes no responsibility for any misuse or legal consequences from running this script. Ensure you have received permission from the owner of the target website before performing tests or scans on their website.
