@@ -8,6 +8,87 @@ from curl_cffi import requests
 from .miscfuncs import checktime
 from .identifyjs import identify_javascript_type, identify_javascript_type_two
 
+#helper funcs
+def expand_backtick_match(full_text, match_obj, max_scan=4000):
+    if match_obj.group(1) != "`":
+        return match_obj.group(2)
+
+    start_idx = match_obj.start(2)
+    brace_depth = 0
+    in_expr_quote = None
+    i = start_idx
+    end_limit = min(len(full_text), start_idx + max_scan)
+
+    while i < end_limit:
+        ch = full_text[i]
+
+        if ch == "\\" and i + 1 < end_limit:
+            i += 2
+            continue
+
+        if brace_depth == 0:
+            if ch == "`":
+                return full_text[start_idx:i]
+            if ch == "$" and i + 1 < end_limit and full_text[i + 1] == "{":
+                brace_depth = 1
+                i += 2
+                continue
+        else:
+            if in_expr_quote:
+                if ch == in_expr_quote:
+                    in_expr_quote = None
+            else:
+                if ch in ("'", '"', "`"):
+                    in_expr_quote = ch
+                elif ch == "{":
+                    brace_depth += 1
+                elif ch == "}":
+                    brace_depth -= 1
+                    if brace_depth == 0:
+                        i += 1
+                        continue
+
+        i += 1
+
+    return match_obj.group(2)
+
+def replace_template_exprs(s, replacement):
+    out = []
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] == "\\" and i + 1 < n:
+            out.append(s[i:i+2])
+            i += 2
+            continue
+        if s[i] == "$" and i + 1 < n and s[i + 1] == "{":
+            depth = 1
+            j = i + 2
+            quote = None
+            while j < n and depth > 0:
+                ch = s[j]
+                if ch == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if quote:
+                    if ch == quote:
+                        quote = None
+                else:
+                    if ch in ("'", '"', "`"):
+                        quote = ch
+                    elif ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                j += 1
+            out.append(replacement)
+            i = j
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+#scraping funcs
 def tag_soup_scrape(
     args, main_html, target, found_paths, scanned_html, 
     verified_esl_domains, verified_esl_scripts, unique_progress_paths, nd
@@ -112,8 +193,10 @@ def initial_html_scrape(
                 matches = [match for match in matches if match.group(2) not in JSPDF_SIGNATURE_KEYS]
 
             for match in matches:
-                m = match.group(2)
-                m_clean = re.sub(r'(\$\{.*?\}|:[a-zA-Z0-9_\-]+|\{[^{}]*\}|<[^<>]*>)', cprs, m).strip()
+                m = expand_backtick_match(respo, match)
+                temp_sub = replace_template_exprs(m, cprs)
+                m_clean = re.sub(r'(:[a-zA-Z0-9_\-]+|\{[^{}]*\}|<[^<>]*>)', cprs, temp_sub).strip()
+
                 if m_clean.startswith('//'):
                     m_clean = f"https:{m_clean}"
                 
@@ -389,8 +472,11 @@ def recursive_crawler(
             if len(detected) >= 3:
                 matches = [match for match in matches if match.group(2) not in JSPDF_SIGNATURE_KEYS]
             for match in matches:
-                m = match.group(2)
-                m_clean = re.sub(r'(\$\{.*?\}|:[a-zA-Z0-9_\-]+|\{[^{}]*\}|<[^<>]*>)', cprs, m).strip()
+                m = expand_backtick_match(text, match)
+
+                temp_sub = replace_template_exprs(m, cprs)
+                m_clean = re.sub(r'(:[a-zA-Z0-9_\-]+|\{[^{}]*\}|<[^<>]*>)', cprs, temp_sub).strip()
+
                 if m_clean.startswith('//'):
                     m_clean = f"https:{m_clean}"
                 
