@@ -146,7 +146,7 @@ def main():
                 "/.gitignore", "/api/health", "/config", "/.env.example", "/docker-compose.yml", "/.babelrc", 
                 "/.eslintrc.json", "/config.json", "/.aws/credentials", "/.git/index",
                 "/etc/passwd", "/.DS_Store", "/.git/logs/HEAD", "/dump.sql", "/database.sqlite", "/db.sql", "/backup.sql",
-                "/actuator/env", "/actuator/heapdump", "/openapi.json", "/etc/shadow", "/.htaccess", "/.htpasswd", "/.hta",
+                "/actuator/env", "/actuator/heapdump", "/etc/shadow", "/.htaccess", "/.htpasswd", "/.hta",
                 "/.ssh/id_rsa", "/.ssh/id_ed25519", "/.bash_history", "/.ssh/authorized_keys", "/swagger-ui.html", "/api/docs",
                 "/swagger.json", "/swagger-ui/", "/health", "/docs", "/docs/oauth2-redirect", "/id_rsa", "/.ssh", "/.svn",
                 "/.subversion", "/.svn/entries", "/_next/static/development/_devPagesManifest.json", "/Dockerfile",
@@ -157,7 +157,7 @@ def main():
             SENSITIVE_ENDPOINT = set()
 
         results_200, results_dead, results_30x = [], [], []
-        results_services, results_ext, results_subd = [], [], []
+        results_services, results_api, results_ext, results_subd = [], [], [], []
         results_frameworks, results_assets, results_protected = [], [], []
         invalidated_endpoints = []
         invalidated_count = 0 
@@ -401,7 +401,7 @@ def main():
                 args, target, S_HEADER, session_cookies, impersonate_settings, shell_content,
                 disallowed_url_chars, autoinput_timeout, found_paths, discovered_in_js,
                 start_test_time, checktimestatusalready,
-                results_ext, results_subd, results_200, results_services, results_assets,
+                results_ext, results_subd, results_200, results_services, results_api, results_assets,
                 results_frameworks, results_30x, results_protected, results_dead, unsorted, unsorted_paths,
                 invalidated_endpoints, invalidated_count
             )
@@ -412,7 +412,7 @@ def main():
             time_taken = time.perf_counter() - start_time
             display_and_save_results(
                 args, show_dead, target,
-                results_200, results_services, results_ext, results_subd,
+                results_200, results_services, results_api, results_ext, results_subd,
                 results_frameworks, results_30x, results_protected,
                 results_assets, results_dead, unsorted,
                 assets_suffix, dead_suffix, invalidated_suffix,
