@@ -179,6 +179,7 @@ def startcodeargs():
     parser.add_argument("-cro", "--categorised-raw-output", action='store_true', help='categorise raw output into endpoints, subdomains and external links.')
     parser.add_argument("-json", "--json", action='store_true', help='output as JSON format.')
     parser.add_argument("-cjson", "--compact-json", action='store_true', help='compact json output')
+    parser.add_argument("-pm", "--path-method", action='store_true', help="show http methods used in paths")
     args = parser.parse_args()
 
     args.raw_output = not args.sort_output
