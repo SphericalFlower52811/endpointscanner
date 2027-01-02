@@ -165,6 +165,7 @@ def main():
         #actually test these in 7.7, below the fake page thing.
         found_paths = set()
         discovered_in_js = {}
+        js_method_hints = {}
         scanned_xmls = set()
         scanned_js = set()
         scanned_html = set()
@@ -250,7 +251,7 @@ def main():
                                 args, target, main_html, scanned_html, HEADER, session_cookies, impersonate_settings, 
                                 patterns, JSPDF_SIGNATURE_KEYS, cprs, ignored_extensions, USELESSSTUFF, 
                                 found_paths, discovered_in_js, unique_progress_paths, nd, 
-                                start_test_time, checktimestatusalready, autoinput_timeout
+                                start_test_time, checktimestatusalready, autoinput_timeout, js_method_hints=js_method_hints
                             )
             #scrape js
             emscripten_vfs_detected, start_test_time, checktimestatusalready = recursive_crawler(
@@ -259,7 +260,7 @@ def main():
                                         JSPDF_SIGNATURE_KEYS, PYODIDE_VFS_PRECISION_PATTERNS,
                                         cprs, ignored_extensions, USELESSSTUFF, nd,
                                         found_paths, js_files, scanned_js, scanned_xmls, discovered_in_js, unique_progress_paths, js_stack,
-                                        start_test_time, checktimestatusalready, autoinput_timeout
+                                        start_test_time, checktimestatusalready, autoinput_timeout, js_method_hints=js_method_hints
                                     )
             
             #check map files
@@ -343,8 +344,15 @@ def main():
                     print("Testing paths...")
                 
                 if len(found_paths) >= 2000:
-                    # use server uptime to estimate every request
-                    raw_seconds = float(serveruptime) * len(found_paths)
+                    try:
+                        req_latency = max(0.0, float(serveruptime))
+                    except (TypeError, ValueError):
+                        req_latency = 0.3
+
+                    sort_concurrency = 40
+                    method_multiplier = 1.25 if args.path_method else 1.0
+                    raw_seconds = (req_latency * len(found_paths) * method_multiplier) / max(1, sort_concurrency)
+
                     
                     if raw_seconds >= 60:
                         raw_minutes = raw_seconds / 60
@@ -403,7 +411,7 @@ def main():
                 start_test_time, checktimestatusalready,
                 results_ext, results_subd, results_200, results_services, results_api, results_assets,
                 results_frameworks, results_30x, results_protected, results_dead, unsorted, unsorted_paths,
-                invalidated_endpoints, invalidated_count
+                invalidated_endpoints, invalidated_count, js_method_hints=js_method_hints
             )
 
             #filter external links
@@ -418,7 +426,7 @@ def main():
                 assets_suffix, dead_suffix, invalidated_suffix,
                 all_scanned_sources,
                 unsorted_paths, invalidated_count,
-                invalidated_endpoints, time_taken
+                invalidated_endpoints, time_taken, js_method_hints=js_method_hints
             )
             if not args.pipeable:
                 print(f"Time taken to scan endpoints: {time_taken:.2f} seconds", file=sys.stderr)

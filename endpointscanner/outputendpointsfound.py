@@ -1,8 +1,93 @@
 '''
 Output all the sorted endpoints, or output the raw results into the terminal and into a text file (if applicable)
 '''
+from urllib.parse import urlparse
 from .filtersort import filter_endpoints
 import json
+
+
+def _get_methods_for_entry(entry, js_method_hints):
+    if not js_method_hints or not entry:
+        return []
+
+    raw = entry.strip()
+    base = raw.split(" [", 1)[0].split(" -> ", 1)[0].strip()
+
+    candidates = [raw, base]
+    if "://" in base:
+        parsed = urlparse(base)
+        rel = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        if rel:
+            candidates.append(rel)
+    elif base.startswith("/"):
+        candidates.append(base)
+
+    for key in candidates:
+        if key and key in js_method_hints and js_method_hints[key]:
+            return js_method_hints[key]
+
+    return []
+
+#this inflates line count haha
+NON_METHOD_EXTS = (
+    ".html",
+    ".htm",
+    ".php",
+    ".asp",
+    ".aspx",
+    ".jsp",
+    ".shtml",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".css",
+    ".wxs",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".svg",
+    ".webp",
+    ".gif",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".swf",
+    ".mp4",
+    ".mp3",
+    ".avif",
+    ".webm",
+    ".wav",
+    ".map",
+    ".json",
+    ".txt",
+    ".xml",
+    ".rss",
+    ".atom",
+    ".rels",
+    ".wasm",
+    ".pdf",
+    ".zip",
+    ".gz",
+    ".md",
+)
+
+
+def _is_non_endpoint_file(entry):
+    base = (entry or "").strip().split(" [", 1)[0].split(" -> ", 1)[0].strip()
+    clean = base.split("?", 1)[0].split("#", 1)[0].lower()
+    return clean.endswith(NON_METHOD_EXTS)
+
+
+def format_method_tag(entry, args, js_method_hints):
+    if _is_non_endpoint_file(entry):
+        return ""
+    methods = _get_methods_for_entry(entry, js_method_hints)
+    if methods:
+        return f" [Methods: {', '.join(methods)}]"
+    if args.path_method:
+        return " [Cannot find method]"
+    return ""
 
 
 def display_and_save_results(
@@ -13,7 +98,7 @@ def display_and_save_results(
     assets_suffix, dead_suffix, invalidated_suffix,
     all_scanned_sources,
     unsorted_paths, invalidated_count,
-    invalidated_endpoints, time_taken
+    invalidated_endpoints, time_taken, js_method_hints=None
 ):
     what_to_output = filter_endpoints(
         args, target, results_ext, results_subd, results_200, results_services, results_api,
@@ -80,10 +165,10 @@ def display_and_save_results(
             if args.categorised_raw_output:
                 if args.only_paths and what_to_output["paths"]:
                     print("\n----ENDPOINTS----")
-                    print("\n".join(f"  {p}" for p in what_to_output["paths"]))
+                    print("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in what_to_output["paths"]))
                 if args.only_api and what_to_output["apis"]:
                     print("\n----APIS----")
-                    print("\n".join(f"  {p}" for p in what_to_output["apis"]))
+                    print("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in what_to_output["apis"]))
                 if args.only_subd and what_to_output["subd"]:
                     print("\n----SUBDOMAINS----")
                     print("\n".join(f"  {p}" for p in what_to_output["subd"]))
@@ -103,10 +188,10 @@ def display_and_save_results(
                         with open(args.output_file, 'w', encoding='utf-8') as crof:
                             if args.only_paths and what_to_output["paths"]:
                                 crof.write("\n----ENDPOINTS----\n")
-                                crof.write("\n".join(f"  {p}" for p in what_to_output["paths"]) + "\n")
+                                crof.write("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in what_to_output["paths"]) + "\n")
                             if args.only_api and what_to_output["apis"]:
                                 crof.write("\n----APIS----\n")
-                                crof.write("\n".join(f"  {p}" for p in what_to_output["apis"]) + "\n")
+                                crof.write("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in what_to_output["apis"]) + "\n")
                             if args.only_subd and what_to_output["subd"]:
                                 crof.write("\n----SUBDOMAINS----\n")
                                 crof.write("\n".join(f"  {p}" for p in what_to_output["subd"]) + "\n")
@@ -127,14 +212,14 @@ def display_and_save_results(
                             print(f"\nFailed to write raw results to file: {e}")
             else:
                 print()
-                print("\n".join(f" {p}" for p in what_to_output))
+                print("\n".join(f" {p}{format_method_tag(p, args, js_method_hints)}" for p in what_to_output))
                 if args.output_file:
                     try:
                         with open(args.output_file, 'w', encoding='utf-8') as fi:
                             if not args.pipeable:
                                 fi.write('----Raw Results----\n\n')
                             if what_to_output:
-                                fi.write("\n".join(what_to_output) + "\n")
+                                fi.write("\n".join(f"{p}{format_method_tag(p, args, js_method_hints)}" for p in what_to_output) + "\n")
                             if args.still_show_invalid and invalidated_endpoints:
                                 if not args.pipeable:
                                     fi.write('----Invalidated (-ssi passed)----\n\n')
@@ -204,19 +289,19 @@ def display_and_save_results(
             else:
                 if results_200:
                     print("\n----ENDPOINTS----")
-                    print("\n".join(f"  {p}" for p in results_200))
+                    print("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in results_200))
                 else:
                     print("\n----NO ENDPOINTS FOUND----")
 
                 if results_api:
                     print("\n----APIS----")
-                    print("\n".join(f"  {p}" for p in results_api))
+                    print("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in results_api))
                 else:
                     print("\n----NO APIS FOUND----")
 
                 if results_protected:
                     print("\n----PROTECTED ENDPOINTS----")
-                    print("\n".join(f"  {p}" for p in results_protected))
+                    print("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in results_protected))
                 else:
                     print("\n----NO PROTECTED ENDPOINTS----")
 
@@ -304,19 +389,19 @@ def display_and_save_results(
 
                             if results_200:
                                 f.write("----ENDPOINTS----\n")
-                                f.write("\n".join(f"  {p}" for p in results_200) + "\n")
+                                f.write("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in results_200) + "\n")
                             else:
                                 f.write("----NO ENDPOINTS FOUND----\n")
 
                             if results_api:
                                 f.write("\n----APIS----\n")
-                                f.write("\n".join(f"  {p}" for p in results_api) + "\n")
+                                f.write("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in results_api) + "\n")
                             else:
                                 f.write("\n----NO APIS FOUND----\n")
 
                             if results_protected:
                                 f.write("\n----PROTECTED ENDPOINTS----\n")
-                                f.write("\n".join(f"  {p}" for p in results_protected) + "\n")
+                                f.write("\n".join(f"  {p}{format_method_tag(p, args, js_method_hints)}" for p in results_protected) + "\n")
                             else:
                                 f.write("\n----NO PROTECTED ENDPOINTS----\n")
 
@@ -394,7 +479,12 @@ def display_and_save_results(
                 print('----Raw Results----\n')
             clean_found_paths = [p for p in unsorted_paths]
             if clean_found_paths:
-                print("\n".join(clean_found_paths))
+                print(
+                    "\n".join(
+                        f"{p}{format_method_tag(p, args, js_method_hints)}"
+                        for p in clean_found_paths
+                    )
+                )
             if args.still_show_invalid:
                 if not args.pipeable:
                     print('\n----Invalidated (-ssi passed)----\n')
@@ -414,7 +504,13 @@ def display_and_save_results(
                         if not args.pipeable:
                             fi.write('----Raw Results----\n\n')
                         if clean_found_paths:
-                            fi.write("\n".join(clean_found_paths) + "\n")
+                            fi.write(
+                                "\n".join(
+                                    f"{p}{format_method_tag(p, args, js_method_hints)}"
+                                    for p in clean_found_paths
+                                )
+                                + "\n"
+                            )
                         if args.still_show_invalid:
                             if not args.pipeable:
                                 fi.write('----Invalidated (-ssi passed)----\n\n')

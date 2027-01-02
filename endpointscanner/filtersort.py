@@ -13,13 +13,101 @@ import asyncio
 import re
 
 
+API_METHODS = {"POST", "PUT", "PATCH", "DELETE", "QUERY"}
+KNOWN_HTTP_METHODS = {
+    "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT", "QUERY"
+}
+SKIP_METHOD_PROBE_EXTS = (
+    '.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.shtml',
+    '.js', '.mjs', '.cjs', '.css', '.wxs',
+    '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif', '.ico',
+    '.woff', '.woff2', '.ttf', '.swf', '.mp4', '.mp3', '.avif', '.webm', '.wav',
+    '.map', '.json', '.txt', '.xml', '.rss', '.atom', '.rels', '.wasm',
+    '.pdf', '.zip', '.gz', '.md'
+)
+IGNORED_SCHEMES = (
+    "mailto:", "tel:", "sms:", "facetime:", "callto:", "sip:", "about:", "intent:"
+)
+
+
+def is_ignored_scheme(value):
+    clean = (value or "").strip().lower()
+    return clean.startswith(IGNORED_SCHEMES)
+
+
+def _is_non_probeable_file(route_or_url):
+    clean = (route_or_url or "").split("?", 1)[0].split("#", 1)[0].lower()
+    return clean.endswith(SKIP_METHOD_PROBE_EXTS)
+
+
+def _get_hint_methods(js_method_hints, *keys):
+    if not js_method_hints:
+        return []
+    for k in keys:
+        if k and k in js_method_hints and js_method_hints[k]:
+            return list(js_method_hints[k])
+    return []
+
+
+def _store_hint_methods(js_method_hints, methods, *keys):
+    if js_method_hints is None or not methods:
+        return []
+    cleaned = []
+    for m in methods:
+        verb = str(m).upper().strip()
+        if verb in KNOWN_HTTP_METHODS and verb not in cleaned:
+            cleaned.append(verb)
+    if not cleaned:
+        return []
+    for k in keys:
+        if not k:
+            continue
+        existing = js_method_hints.get(k, [])
+        merged = list(existing)
+        for verb in cleaned:
+            if verb not in merged:
+                merged.append(verb)
+        js_method_hints[k] = merged
+    return cleaned
+
+
+def _parse_methods_from_headers(headers):
+    if not headers:
+        return []
+    found = []
+    for header_name in ("Allow", "Access-Control-Allow-Methods"):
+        raw_val = headers.get(header_name) or headers.get(header_name.lower()) or ""
+        for part in raw_val.split(","):
+            verb = part.strip().upper()
+            if verb in KNOWN_HTTP_METHODS and verb not in found:
+                found.append(verb)
+    return found
+
+
+async def _probe_options_methods(session, probe_url, timeout=3.5):
+    try:
+        resp = await session.options(
+            probe_url,
+            allow_redirects=False,
+            timeout=timeout
+        )
+        methods = _parse_methods_from_headers(getattr(resp, "headers", None))
+        if methods:
+            return methods
+        if getattr(resp, "status_code", None) == 405:
+            return _parse_methods_from_headers(getattr(resp, "headers", None))
+    except Exception:
+        return []
+    return []
+
+
 async def test_path_worker(
-    path, semaphore, session, args, target, home_content, shell_content,
+    path, semaphore, options_semaphore, session, args, target, home_content, shell_content,
     disallowed_url_chars, media_extensions, framework_extensions, service_markers, api_markers,
     discovered_in_js, results_ext, results_subd, results_200, results_services, results_api,
     results_assets, results_frameworks, results_30x, results_protected, results_dead,
     invalidated_endpoints, invalidated_count_wrapper, time_state, time_lock,
-    unsorted, found_paths
+    unsorted, found_paths, js_method_hints=None
 ):
     async with semaphore:
         if time_state.get('stop_triggered'):
@@ -86,7 +174,11 @@ async def test_path_worker(
         if display_path.startswith('/'):
             display_path = urljoin(target, display_path)
 
+        if is_ignored_scheme(path) or is_ignored_scheme(display_path):
+            return
+
         try:
+
             parsed_path = urlparse(path)
             target_domain = urlparse(target).netloc
 
@@ -118,8 +210,23 @@ async def test_path_worker(
                 results_subd.append(display_path)
                 return
 
+            probe_url = urljoin(target, request_route)
+            lower_route = request_route.lower()
+            is_media_asset = lower_route.endswith(media_extensions)
+            is_framework_asset = any(lower_route.endswith(ext) for ext in framework_extensions)
+            is_non_probeable = is_media_asset or is_framework_asset or _is_non_probeable_file(request_route) or _is_non_probeable_file(display_path)
+
+            existing_methods = _get_hint_methods(js_method_hints, display_path, request_route, relative_key, path)
+            if args.path_method and not existing_methods and not is_non_probeable:
+                async with options_semaphore:
+                    probed = await _probe_options_methods(session, probe_url)
+                    if probed:
+                        existing_methods = _store_hint_methods(
+                            js_method_hints, probed, display_path, request_route, relative_key, path
+                        )
+
             r = await session.get(
-                urljoin(target, request_route),
+                probe_url,
                 allow_redirects=False,
                 timeout=5
             )
@@ -146,11 +253,9 @@ async def test_path_worker(
                     if r.text == home_content or similarity_score > threshold:
                         is_home_redirect = True
 
-            lower_route = request_route.lower()
-            is_api_path = any(marker in lower_route for marker in api_markers)
+            has_api_method = any(m in API_METHODS for m in existing_methods)
+            is_api_path = any(marker in lower_route for marker in api_markers) or has_api_method
             is_machine_path = any(marker in lower_route for marker in service_markers)
-            is_media_asset = lower_route.endswith(media_extensions)
-            is_framework_asset = any(lower_route.endswith(ext) for ext in framework_extensions)
 
             if r.status_code == 404:
                 results_dead.append(f"404 Not Found: {display_path}")
@@ -177,7 +282,9 @@ async def test_path_worker(
                     return
 
                 if (is_shell or is_home_redirect) and not is_transport and not is_framework_asset and not is_media_asset:
-                    if request_route in discovered_in_js:
+                    if is_api_path:
+                        results_api.append(f"{display_path}{statag}")
+                    elif request_route in discovered_in_js:
                         if not args.tidy:
                             results_200.append(f"{display_path}{statag} [Client-Side Route, Requires Login]")
                         else:
@@ -263,7 +370,7 @@ def sort_endpoints(
     start_test_time, checktimestatusalready,
     results_ext, results_subd, results_200, results_services, results_api, results_assets,
     results_frameworks, results_30x, results_protected, results_dead, unsorted, unsorted_paths,
-    invalidated_endpoints, invalidated_count
+    invalidated_endpoints, invalidated_count, js_method_hints=None
 ):
     if not args.raw_output:
         try:
@@ -304,14 +411,15 @@ def sort_endpoints(
                 max_clients=100
             ) as session:
                 semaphore = asyncio.Semaphore(40)
+                options_semaphore = asyncio.Semaphore(15)
                 tasks = [
                     test_path_worker(
-                        path, semaphore, session, args, target, home_content, shell_content,
+                        path, semaphore, options_semaphore, session, args, target, home_content, shell_content,
                         disallowed_url_chars, media_extensions, framework_extensions, service_markers, api_markers,
                         discovered_in_js, results_ext, results_subd, results_200, results_services, results_api,
                         results_assets, results_frameworks, results_30x, results_protected, results_dead,
                         invalidated_endpoints, invalidated_count_wrapper, time_state, time_lock,
-                        unsorted, found_paths
+                        unsorted, found_paths, js_method_hints=js_method_hints
                     ) for path in sorted(found_paths)
                 ]
                 await asyncio.gather(*tasks)
@@ -348,7 +456,11 @@ def sort_endpoints(
 
             if display_path.startswith('/'):
                 display_path = urljoin(target, display_path)
+
+            if is_ignored_scheme(path) or is_ignored_scheme(display_path):
+                continue
             unsorted_paths.append(display_path)
+
 
     return start_test_time, checktimestatusalready, invalidated_count
 
@@ -374,7 +486,10 @@ def filter_endpoints(
         target_netloc = urlparse(target if "://" in target else f"https://{target}").netloc.lower()
         raw_ext, raw_subd, raw_endpoints = [], [], []
         for path in unsorted_paths:
+            if is_ignored_scheme(path):
+                continue
             try:
+
                 parsed_path = urlparse(path)
                 if not parsed_path.netloc:
                     full_url = f"{target}{path}"

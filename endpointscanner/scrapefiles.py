@@ -8,7 +8,65 @@ from curl_cffi import requests
 from .miscfuncs import checktime
 from .identifyjs import identify_javascript_type, identify_javascript_type_two
 
-#helper funcs
+HTTP_VERBS = r"(?:get|post|patch|put|options|head|delete|del|query)"
+
+NON_METHOD_HINT_EXTS = (
+    '.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.shtml',
+    '.js', '.mjs', '.cjs', '.css', '.wxs',
+    '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif', '.ico',
+    '.woff', '.woff2', '.ttf', '.swf', '.mp4', '.mp3', '.avif', '.webm', '.wav',
+    '.map', '.json', '.txt', '.xml', '.rss', '.atom', '.rels', '.wasm',
+    '.pdf', '.zip', '.gz', '.md'
+)
+
+
+def _is_non_method_hint_path(path_or_url):
+    clean = (path_or_url or "").split("?", 1)[0].split("#", 1)[0].lower()
+    return clean.endswith(NON_METHOD_HINT_EXTS)
+
+
+def find_js_methods_near_match(text, match_start, match_end, raw_path, window=180):
+    clean_raw = (raw_path or "").strip()
+    if not clean_raw or "://" in clean_raw or "/" not in clean_raw:
+        return []
+    if _is_non_method_hint_path(clean_raw):
+        return []
+
+    snippet = text[max(0, match_start - window):min(len(text), match_end + window)]
+    p = re.escape(clean_raw)
+    q = r"""['"`]?"""
+
+    patterns = [
+        rf"(?<![a-zA-Z0-9_$])({HTTP_VERBS})\s*\(\s*{q}{p}{q}",
+        rf"{q}{p}{q}\s*,\s*\{{[^}}]*?\bmethod\s*:\s*['\"`]({HTTP_VERBS})['\"`]",
+        rf"(?<![a-zA-Z0-9_$])({HTTP_VERBS})\s*\([^;\n)]*?{q}{p}{q}[^;\n)]*\)",
+        rf"<form\b[^>]*?\baction\s*=\s*{q}{p}{q}[^>]*?\bmethod\s*=\s*['\"`]({HTTP_VERBS})['\"`]",
+        rf"<form\b[^>]*?\bmethod\s*=\s*['\"`]({HTTP_VERBS})['\"`][^>]*?\baction\s*=\s*{q}{p}{q}",
+        rf"\{{[^{{}}]*?{q}{p}{q}[^{{}}]*?\bmethod\s*:\s*['\"`]({HTTP_VERBS})['\"`][^{{}}]*\}}",
+    ]
+
+    found = []
+    for pat in patterns:
+        for m_obj in re.finditer(pat, snippet, flags=re.IGNORECASE | re.DOTALL):
+            verb = m_obj.group(1).upper()
+            if verb not in found:
+                found.append(verb)
+    return found
+
+
+def _record_method_hints(js_method_hints, keys, methods):
+    if js_method_hints is None or not methods:
+        return
+    for k in keys:
+        if not k or _is_non_method_hint_path(k):
+            continue
+        existing = js_method_hints.setdefault(k, [])
+        for verb in methods:
+            if verb not in existing:
+                existing.append(verb)
+
+
+# helper funcs
 def expand_backtick_match(full_text, match_obj, max_scan=4000):
     if match_obj.group(1) != "`":
         return match_obj.group(2)
@@ -52,6 +110,7 @@ def expand_backtick_match(full_text, match_obj, max_scan=4000):
 
     return match_obj.group(2)
 
+
 def replace_template_exprs(s, replacement):
     out = []
     i = 0
@@ -88,9 +147,10 @@ def replace_template_exprs(s, replacement):
             i += 1
     return "".join(out)
 
-#scraping funcs
+
+# scraping funcs
 def tag_soup_scrape(
-    args, main_html, target, found_paths, scanned_html, 
+    args, main_html, target, found_paths, scanned_html,
     verified_esl_domains, verified_esl_scripts, unique_progress_paths, nd
 ):
     soup = BeautifulSoup(main_html, 'html.parser')
@@ -106,7 +166,7 @@ def tag_soup_scrape(
     def is_allowed_external_asset(asset_url):
         parsed_asset = urlparse(asset_url)
         asset_domain = parsed_asset.netloc.lower()
-        
+
         if asset_domain in allowed_esl_netlocs:
             return True
         if any(asset_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s):
@@ -115,33 +175,33 @@ def tag_soup_scrape(
 
     parse_exts_tuple = ('.js', '.mjs', '.cjs', '.wxs', '.css')
 
-    for tag in soup.find_all(True): 
+    for tag in soup.find_all(True):
         raw_asset = tag.get('src') or tag.get('href')
         if not raw_asset:
             continue
-            
+
         asset_clean = raw_asset.strip()
         if asset_clean.lower().startswith(('data:', 'blob:', 'javascript:')):
             continue
         if asset_clean.startswith('//'):
             asset_clean = f"https:{asset_clean}"
-            
+
         full_asset_url = urljoin(target, asset_clean)
         parsed_asset = urlparse(full_asset_url)
         asset_domain = parsed_asset.netloc.lower()
         asset_path = parsed_asset.path.strip()
-        
+
         if any(char in asset_domain for char in [' ', ',', '(', ')', '{', '}']):
             continue
         if any(char in asset_path for char in [' ', ',', '(', ')', '{', '}']):
             continue
-            
+
         is_internal = not asset_domain or asset_domain == target_netloc
         is_allowed_asset = is_internal or is_allowed_external_asset(full_asset_url)
 
         if asset_clean.lower().endswith(parse_exts_tuple):
             if is_allowed_asset:
-                if args.depth is None or args.depth > 0:  
+                if args.depth is None or args.depth > 0:
                     if full_asset_url not in js_files:
                         js_files.append(full_asset_url)
             if full_asset_url not in found_paths:
@@ -159,16 +219,18 @@ def tag_soup_scrape(
                             print(f"  └─ Source File: {current_filename}")
     return js_files
 
+
 def initial_html_scrape(
-    args, target, main_html, scanned_html, HEADER, session_cookies, impersonate_settings, 
-    patterns, JSPDF_SIGNATURE_KEYS, cprs, ignored_extensions, USELESSSTUFF, 
-    found_paths, discovered_in_js, unique_progress_paths, nd, 
-    start_test_time, checktimestatusalready, autoinput_timeout
+    args, target, main_html, scanned_html, HEADER, session_cookies, impersonate_settings,
+    patterns, JSPDF_SIGNATURE_KEYS, cprs, ignored_extensions, USELESSSTUFF,
+    found_paths, discovered_in_js, unique_progress_paths, nd,
+    start_test_time, checktimestatusalready, autoinput_timeout,
+    js_method_hints=None
 ):
     current_filename = target
     if current_filename not in scanned_html:
         scanned_html.add(current_filename)
-    
+
     if main_html:
         respo = main_html
     else:
@@ -176,7 +238,7 @@ def initial_html_scrape(
             respo = requests.get(target, headers=HEADER, cookies=session_cookies, timeout=5, impersonate=impersonate_settings).text
         except:
             respo = ""
-            
+
     for p in patterns:
         try:
             if args.scan_timeout:
@@ -186,7 +248,7 @@ def initial_html_scrape(
                 elif ts == "EXTEND":
                     start_test_time = time.perf_counter()
                     args.scan_timeout = 5.0
-                    
+
             matches = list(re.finditer(p, respo, re.IGNORECASE | re.DOTALL))
             detected_library_keys = set(match.group(2) for match in matches).intersection(JSPDF_SIGNATURE_KEYS)
             if len(detected_library_keys) >= 3:
@@ -199,7 +261,7 @@ def initial_html_scrape(
 
                 if m_clean.startswith('//'):
                     m_clean = f"https:{m_clean}"
-                
+
                 if not m_clean or m_clean in [".", "..", "./", "../", "/", "//", "///"]:
                     continue
 
@@ -223,18 +285,22 @@ def initial_html_scrape(
                 clean_stripped = resolved_found.lstrip('https://').lstrip('http://').split('/')[0]
                 if clean_stripped in ['http:', 'https:']:
                     continue
-                
+
                 if not resolved_found.lower().endswith(ignored_extensions):
                     parsed_res = urlparse(resolved_found)
                     path_only = parsed_res.path + (f"?{parsed_res.query}" if parsed_res.query else "")
-                    
-                    if path_only in ["/", "//", "///", "/.", "/..", "/...", "/./", ".", "..", "./", "../", ""]: 
+
+                    if path_only in ["/", "//", "///", "/.", "/..", "/...", "/./", ".", "..", "./", "../", ""]:
                         continue
                     if any(term in path_only.lower() for term in USELESSSTUFF):
                         continue
-                        
+
                     found_paths.add(resolved_found)
-                    
+
+                    if not (_is_non_method_hint_path(resolved_found) or _is_non_method_hint_path(path_only) or _is_non_method_hint_path(m_clean)):
+                        methods = find_js_methods_near_match(respo, match.start(0), match.end(0), m)
+                        _record_method_hints(js_method_hints, [resolved_found, resolved_orig, path_only, m_clean], methods)
+
                     path_query_key = parsed_res.path + (f"?{parsed_res.query}" if parsed_res.query else "")
                     if resolved_found not in discovered_in_js:
                         discovered_in_js[resolved_found] = m_display
@@ -257,15 +323,17 @@ def initial_html_scrape(
         except (KeyboardInterrupt, SystemExit):
             print("Scan cancelled by user.")
             sys.exit(0)
-        except: 
+        except:
             continue
-            
+
     return start_test_time, checktimestatusalready
+
 
 PAGE_EXTS = ('.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.shtml')
 ASSET_EXTS = ('.js', '.mjs', '.cjs', '.css', '.wxs', '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif',
-               '.ico', '.woff', '.woff2', '.ttf', '.map', '.json', '.txt', '.xml', '.wasm', '.pdf', '.zip', '.gz')
+               '.ico', '.woff', '.woff2', '.ttf', '.map', '.json', '.txt', '.xml', '.wasm', '.pdf', '.zip', '.gz', '.md')
 SITEMAP_EXTS = ('.xml', '.txt', '.rss', '.atom', '.gz', '.zip')
+
 
 def is_page_like(path):
     p = path.split("?")[0].split("#")[0]
@@ -279,9 +347,11 @@ def is_page_like(path):
         return True
     return False
 
+
 def is_xml_like(path):
     p = path.split("?")[0].split("#")[0].lower()
     return p.endswith(SITEMAP_EXTS)
+
 
 def recursive_crawler(
     args, target, HEADER, session_cookies, impersonate_settings,
@@ -289,7 +359,8 @@ def recursive_crawler(
     JSPDF_SIGNATURE_KEYS, PYODIDE_VFS_PRECISION_PATTERNS,
     cprs, ignored_extensions, USELESSSTUFF, nd,
     found_paths, js_files, scanned_js, scanned_xmls, discovered_in_js, unique_progress_paths, js_stack,
-    start_test_time, checktimestatusalready, autoinput_timeout
+    start_test_time, checktimestatusalready, autoinput_timeout,
+    js_method_hints=None
 ):
     allowed_domain_netlocs = {urlparse(d).netloc.lower() for d in verified_esl_domains if d}
     target_netloc = urlparse(target if "://" in target else f"https://{target}").netloc.lower()
@@ -408,17 +479,17 @@ def recursive_crawler(
                 parsed_nested = urlparse(nested_asset_url)
                 nested_netloc = parsed_nested.netloc.lower()
                 nested_path = parsed_nested.path.strip()
-                
+
                 if any(c in nested_netloc for c in [' ', ',', '(', ')', '{', '}']): continue
                 if any(c in nested_path for c in [' ', ',', '(', ')', '{', '}']): continue
                 if nested_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./", "./", "../", ".", ".."]: continue
-                
+
                 resolved_rel_path = parsed_nested.path + (f"?{parsed_nested.query}" if parsed_nested.query else "")
                 if not resolved_rel_path.startswith('/'):
                     resolved_rel_path = '/' + resolved_rel_path
 
                 if resolved_rel_path.strip() in ["/", "//", "///", "/.", "/..", "/...", "/./", "./", "../", ".", ".."]: continue
-                
+
                 if resolved_rel_path not in discovered_in_js:
                     discovered_in_js[resolved_rel_path] = resolved_rel_path
                     found_paths.add(nested_asset_url)
@@ -479,7 +550,7 @@ def recursive_crawler(
 
                 if m_clean.startswith('//'):
                     m_clean = f"https:{m_clean}"
-                
+
                 if not m_clean or m_clean in [".", "..", "./", "../", "/", "//", "///"]:
                     continue
 
@@ -502,28 +573,28 @@ def recursive_crawler(
 
                 clean_stripped = resolved_found.lstrip('https://').lstrip('http://').split('/')[0]
                 if clean_stripped in ['http:', 'https:']: continue
-                
+
                 if not resolved_found.lower().endswith(ignored_extensions):
                     parsed_res = urlparse(resolved_found)
                     path_only = parsed_res.path + (f"?{parsed_res.query}" if parsed_res.query else "")
-                    
-                    if path_only in ["/", "//", "///", "/.", "/..", "/...", "/./", ".", "..", "./", "../", ""]: 
+
+                    if path_only in ["/", "//", "///", "/.", "/..", "/...", "/./", ".", "..", "./", "../", ""]:
                         continue
-                    if any(t in resolved_found.lower() for t in USELESSSTUFF): 
+                    if any(t in resolved_found.lower() for t in USELESSSTUFF):
                         continue
                     if emscripten_vfs_detected:
-                        if any(re.match(vp, resolved_found, re.IGNORECASE) for vp in PYODIDE_VFS_PRECISION_PATTERNS): 
+                        if any(re.match(vp, resolved_found, re.IGNORECASE) for vp in PYODIDE_VFS_PRECISION_PATTERNS):
                             continue
 
                     resolved_netloc = parsed_res.netloc.lower()
-                    is_crawlable = (not resolved_netloc 
-                                    or resolved_netloc == target_netloc 
+                    is_crawlable = (not resolved_netloc
+                                    or resolved_netloc == target_netloc
                                     or resolved_netloc in allowed_domain_netlocs
                                     or any(resolved_found.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
 
                     ext_check = parsed_res.path.split("?")[0].split("#")[0]
                     is_js_ref = ext_check.lower().endswith(parse_and_html_tuple)
-                    
+
                     if is_js_ref and is_crawlable:
                         resolved_ident = parsed_res.path
                         if can_deeper and resolved_found not in js_files and resolved_ident not in js_identities:
@@ -547,10 +618,14 @@ def recursive_crawler(
                                 new_xml.append((resolved_found, current_depth + 1))
 
                     found_paths.add(resolved_found)
-                    
+
+                    if not (_is_non_method_hint_path(resolved_found) or _is_non_method_hint_path(path_only) or _is_non_method_hint_path(m_clean)):
+                        methods = find_js_methods_near_match(text, match.start(0), match.end(0), m)
+                        _record_method_hints(js_method_hints, [resolved_found, resolved_orig, path_only, m_clean], methods)
+
                     path_query_key = parsed_res.path + (f"?{parsed_res.query}" if parsed_res.query else "")
                     is_new = resolved_found not in discovered_in_js
-                    
+
                     for k in {resolved_found, path_query_key, m_clean}:
                         if k and k not in discovered_in_js:
                             discovered_in_js[k] = m_display
@@ -561,12 +636,12 @@ def recursive_crawler(
                             prog = m_display.split(" [Original: ")[1].rstrip(']')
                         elif args.disable_og and " [Original:" in m_display:
                             prog = m_display.split(" [Original:")[0].strip()
-                        
+
                         if args.show_prog:
                             if not nd or resolved_found not in unique_progress_paths:
                                 print(f"Found: {prog}")
                                 unique_progress_paths.add(resolved_found)
-                                if args.show_source: 
+                                if args.show_source:
                                     print(f"  └─ Source File: {js_url}")
         return new_js, new_pages, new_xml
 
@@ -580,12 +655,12 @@ def recursive_crawler(
             clean_src = raw.strip()
             if clean_src.lower().startswith(('data:', 'blob:', 'javascript:')): continue
             if clean_src.startswith('//'): clean_src = f"https:{clean_src}"
-            if clean_src.strip() in ["./", "../", ".", ".."]: continue  
+            if clean_src.strip() in ["./", "../", ".", ".."]: continue
             nested_asset_url = urljoin(page_url, clean_src)
             parsed_nested = urlparse(nested_asset_url)
             nested_netloc = parsed_nested.netloc.lower()
             nested_path = parsed_nested.path.strip()
-            
+
             if any(c in nested_netloc for c in [' ', ',', '(', ')', '{', '}']): continue
             if any(c in nested_path for c in [' ', ',', '(', ')', '{', '}']): continue
             resolved_rel_path = parsed_nested.path + (f"?{parsed_nested.query}" if parsed_nested.query else "")
@@ -599,8 +674,8 @@ def recursive_crawler(
 
             track_path = nested_asset_url if not is_internal else resolved_rel_path
 
-            nested_safe = (not nested_netloc 
-                            or nested_netloc == target_netloc 
+            nested_safe = (not nested_netloc
+                            or nested_netloc == target_netloc
                             or nested_netloc in allowed_domain_netlocs
                             or any(nested_asset_url.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
 
@@ -645,7 +720,7 @@ def recursive_crawler(
                         js_identities.add(ident); js_files.append(nested_inline_url)
                         js_depths[nested_inline_url] = current_depth + 1
                         new_js.append((nested_inline_url, current_depth + 1))
-                    
+
                     resolved_inline_path = parsed_inline.path + (f"?{parsed_inline.query}" if parsed_inline.query else "")
                     if not resolved_inline_path.startswith('/'):
                         resolved_inline_path = '/' + resolved_inline_path
@@ -659,7 +734,7 @@ def recursive_crawler(
     def process_xml(xml_url, current_depth, res):
         new_js, new_pages, new_xml = [], [], []
         can_deeper = (args.depth is None or current_depth < args.depth)
-        scanned_xmls.add(xml_url) 
+        scanned_xmls.add(xml_url)
         all_locs = []
         path_only = urlparse(xml_url).path.lower()
         ct = (res.headers.get('Content-Type', '') or '').lower()
@@ -704,11 +779,11 @@ def recursive_crawler(
         for loc in all_locs:
             loc_stripped = loc.strip()
             if not loc_stripped: continue
-            
+
             is_xml_safe = True
             if "http://" in loc_stripped.lower() or "https://" in loc_stripped.lower():
                 loc_netloc = urlparse(loc_stripped).netloc.lower()
-                is_xml_safe = (loc_netloc == target_netloc 
+                is_xml_safe = (loc_netloc == target_netloc
                                or loc_netloc in allowed_domain_netlocs
                                or any(loc_stripped.lower().startswith(s.lower()) for s in verified_esl_scripts if s))
                 clean_path = loc_stripped if loc_netloc != target_netloc else urlparse(loc_stripped).path
